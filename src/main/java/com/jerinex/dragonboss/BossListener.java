@@ -9,6 +9,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.player.PlayerAdvancementDoneEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -20,28 +21,42 @@ public class BossListener implements Listener {
     private final DragonBossPlugin plugin;
     private final BossManager bossManager;
     private final AbilityEngine abilityEngine;
+    private final SphereArena sphereArena;
 
-    public BossListener(DragonBossPlugin plugin, BossManager bossManager, AbilityEngine abilityEngine) {
+    public BossListener(DragonBossPlugin plugin, BossManager bossManager, AbilityEngine abilityEngine, SphereArena sphereArena) {
         this.plugin = plugin;
         this.bossManager = bossManager;
         this.abilityEngine = abilityEngine;
+        this.sphereArena = sphereArena;
     }
 
-    // Resolve either the root EnderDragon OR its multi-part hitboxes (head, wings, body)
     private EnderDragon resolveDragon(Entity entity) {
         if (entity instanceof EnderDragon dragon) return dragon;
         if (entity instanceof EnderDragonPart part) return part.getParent();
         return null;
     }
 
-    // Intercept Phase 1 Dragon lethal hit BEFORE vanilla death/portal/advancement triggers
+    // Keep the Black Concrete Sphere completely unbreakable while Phase 2 boss is alive
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSphereBlockBreak(BlockBreakEvent event) {
+        if (bossManager.isPhase2() && sphereArena.isSphereBlock(event.getBlock())) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage("§8§l[VOID SPHERE] §7This Black Concrete shell is unbreakable until the Dragon falls!");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSphereExplode(EntityExplodeEvent event) {
+        if (!bossManager.isPhase2()) return;
+        event.blockList().removeIf(sphereArena::isSphereBlock);
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDragonDamage(EntityDamageEvent event) {
         EnderDragon dragon = resolveDragon(event.getEntity());
         if (dragon == null) return;
         if (dragon.getWorld().getEnvironment() != World.Environment.THE_END) return;
 
-        // Bed-Bomb Nullification in Phase 2
         if (event.getCause() == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION && bossManager.isPhase2()) {
             event.setCancelled(true);
             Location dLoc = dragon.getLocation();
@@ -57,7 +72,6 @@ public class BossListener implements Listener {
             return;
         }
 
-        // Phase 1 Fake Death Trigger (triggers at <= 2.0 HP remaining so no hit slips through)
         if (!bossManager.isPhase2() && !bossManager.isInRitual()) {
             if (dragon.getHealth() - event.getFinalDamage() <= 2.0) {
                 event.setCancelled(true);
@@ -67,7 +81,6 @@ public class BossListener implements Listener {
         }
     }
 
-    // Extra safeguard: Shatter beds clicked in The End near the Phase 2 dragon
     @EventHandler(priority = EventPriority.HIGH)
     public void onBedClick(PlayerInteractEvent event) {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
@@ -85,7 +98,6 @@ public class BossListener implements Listener {
         p.sendMessage("§4§l[BED NULLIFIED] §cBeds shatter into sonic energy in the Awakened Dragon's presence!");
     }
 
-    // Revoke "Free the End" advancement if triggered before Phase 2 dragon is truly slain
     @EventHandler
     public void onAdvancement(PlayerAdvancementDoneEvent event) {
         if (bossManager.isPhase2() && !bossManager.isInRitual()) return;
@@ -98,7 +110,6 @@ public class BossListener implements Listener {
         }
     }
 
-    // Phase 2 Dragon melee hits strictly 5-tap any player + apply Wither II if Crystal Overdrive is active
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDragonHitPlayer(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player victim)) return;
@@ -107,14 +118,13 @@ public class BossListener implements Listener {
         EnderDragon dragon = resolveDragon(event.getDamager());
         if (dragon != null) {
             event.setDamage(0.0);
-            abilityEngine.applyFiveTapDamage(victim, dragon);
+            abilityEngine.applyFiveTapDamage(victim);
             if (abilityEngine.isCrystalOverdriveActive()) {
                 victim.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 100, 1));
             }
         }
     }
 
-    // Handle 40-hit Void Sovereign Endermen
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSovereignDamaged(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Enderman em)) return;
@@ -128,7 +138,6 @@ public class BossListener implements Listener {
         }
     }
 
-    // Trigger Crystal Overdrive when an End Crystal is destroyed during Phase 2
     @EventHandler
     public void onCrystalBreak(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof EnderCrystal crystal)) return;
@@ -138,7 +147,6 @@ public class BossListener implements Listener {
         }
     }
 
-    // Failsafe on EntityDeathEvent: if Phase 1 somehow died, trigger ritual; if Phase 2 died, finish fight
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onTrueDragonDeath(EntityDeathEvent event) {
         if (!(event.getEntity() instanceof EnderDragon dragon)) return;
@@ -152,11 +160,7 @@ public class BossListener implements Listener {
         }
 
         if (bossManager.isPhase2()) {
-            bossManager.getBossBar().removeAll();
-            for (Player p : dragon.getWorld().getPlayers()) {
-                p.sendTitle("§6§lTHE ABYSSAL DRAGON FALLS", "§aThe End has finally been liberated!", 10, 80, 20);
-            }
-            bossManager.resetState();
+            bossManager.handleFinalDragonDefeated(dragon.getWorld());
         }
     }
 }
