@@ -118,7 +118,7 @@ public class BossManager {
     }
 
     private void drivePhase2Flight(World world, EnderDragon dragon) {
-        if (dragon.getPhase() == EnderDragon.Phase.ROAR || dragon.getPhase() == EnderDragon.Phase.DYING) {
+        if (dragon.getPhase() == EnderDragon.Phase.ROAR_BEFORE_ATTACK || dragon.getPhase() == EnderDragon.Phase.DYING) {
             return;
         }
         orbitAngle += 0.14;
