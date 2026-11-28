@@ -12,19 +12,19 @@ import org.jetbrains.annotations.NotNull;
 public class DragonBossPlugin extends JavaPlugin {
 
     private BossManager bossManager;
-    private IslandSplitter islandSplitter;
+    private SphereArena sphereArena;
     private AbilityEngine abilityEngine;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        this.islandSplitter = new IslandSplitter(this);
+        this.sphereArena = new SphereArena(this);
         this.abilityEngine = new AbilityEngine(this);
-        this.bossManager = new BossManager(this, islandSplitter, abilityEngine);
+        this.bossManager = new BossManager(this, sphereArena, abilityEngine);
 
-        Bukkit.getPluginManager().registerEvents(new BossListener(this, bossManager, abilityEngine), this);
+        Bukkit.getPluginManager().registerEvents(new BossListener(this, bossManager, abilityEngine, sphereArena), this);
         bossManager.startMainLoop();
-        getLogger().info("DragonBoss 1.21.11 enabled! Ready to annihilate players.");
+        getLogger().info("DragonBoss 1.21.11 enabled!");
     }
 
     @Override
@@ -38,7 +38,7 @@ public class DragonBossPlugin extends JavaPlugin {
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
         if (!sender.hasPermission("dragonboss.admin")) return true;
         if (args.length == 0) {
-            sender.sendMessage("§cUsage: /dragonboss <reset|phase2|testsplit>");
+            sender.sendMessage("§cUsage: /dragonboss <reset|phase2|rain>");
             return true;
         }
         switch (args[0].toLowerCase()) {
@@ -52,13 +52,18 @@ public class DragonBossPlugin extends JavaPlugin {
                     if (dragon != null) {
                         bossManager.triggerRitualAndRevive(dragon);
                         sender.sendMessage("§5Triggered Phase 2 Ritual!");
+                    } else {
+                        sender.sendMessage("§cNo Ender Dragon found in The End.");
                     }
                 }
             }
-            case "testsplit" -> {
+            case "rain" -> {
                 if (sender instanceof Player p && p.getWorld().getEnvironment() == World.Environment.THE_END) {
-                    islandSplitter.splitIslandIntoSix(p.getWorld());
-                    sender.sendMessage("§eIsland fractured into 6 deformed chunks!");
+                    EnderDragon dragon = p.getWorld().getEntitiesByClass(EnderDragon.class).stream().findFirst().orElse(null);
+                    if (dragon != null) {
+                        abilityEngine.startOneMinuteFireballRain(p.getWorld(), dragon);
+                        sender.sendMessage("§6Started 1-minute continuous Dragon Ball & Fireball rain!");
+                    }
                 }
             }
         }
@@ -67,4 +72,5 @@ public class DragonBossPlugin extends JavaPlugin {
 
     public BossManager getBossManager() { return bossManager; }
     public AbilityEngine getAbilityEngine() { return abilityEngine; }
+    public SphereArena getSphereArena() { return sphereArena; }
 }
