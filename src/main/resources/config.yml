@@ -12,6 +12,7 @@ phase1:
 
 phase2:
   max-health: 1000.0
+  sphere-radius: 65
   hits-to-kill-player: 5
   sovereign-hits-required: 40
-  ability-interval-ticks: 130
+  ability-interval-ticks: 90
