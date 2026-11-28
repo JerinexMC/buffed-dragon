@@ -27,13 +27,21 @@ public class BossListener implements Listener {
         this.abilityEngine = abilityEngine;
     }
 
+    // Resolve either the root EnderDragon OR its multi-part hitboxes (head, wings, body)
+    private EnderDragon resolveDragon(Entity entity) {
+        if (entity instanceof EnderDragon dragon) return dragon;
+        if (entity instanceof EnderDragonPart part) return part.getParent();
+        return null;
+    }
+
     // Intercept Phase 1 Dragon lethal hit BEFORE vanilla death/portal/advancement triggers
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDragonDamage(EntityDamageEvent event) {
-        if (!(event.getEntity() instanceof EnderDragon dragon)) return;
+        EnderDragon dragon = resolveDragon(event.getEntity());
+        if (dragon == null) return;
         if (dragon.getWorld().getEnvironment() != World.Environment.THE_END) return;
 
-        // Bed-Bomb Nullification in Phase 2 (or whenever bed explosion hits dragon)
+        // Bed-Bomb Nullification in Phase 2
         if (event.getCause() == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION && bossManager.isPhase2()) {
             event.setCancelled(true);
             Location dLoc = dragon.getLocation();
@@ -49,10 +57,11 @@ public class BossListener implements Listener {
             return;
         }
 
-        // Phase 1 Fake Death Trigger
+        // Phase 1 Fake Death Trigger (triggers at <= 2.0 HP remaining so no hit slips through)
         if (!bossManager.isPhase2() && !bossManager.isInRitual()) {
-            if (dragon.getHealth() - event.getFinalDamage() <= 1.0) {
+            if (dragon.getHealth() - event.getFinalDamage() <= 2.0) {
                 event.setCancelled(true);
+                dragon.setHealth(10.0);
                 bossManager.triggerRitualAndRevive(dragon);
             }
         }
@@ -95,7 +104,8 @@ public class BossListener implements Listener {
         if (!(event.getEntity() instanceof Player victim)) return;
         if (!bossManager.isPhase2()) return;
 
-        if (event.getDamager() instanceof EnderDragon dragon) {
+        EnderDragon dragon = resolveDragon(event.getDamager());
+        if (dragon != null) {
             event.setDamage(0.0);
             abilityEngine.applyFiveTapDamage(victim, dragon);
             if (abilityEngine.isCrystalOverdriveActive()) {
@@ -128,10 +138,19 @@ public class BossListener implements Listener {
         }
     }
 
-    // Clean up boss bar & state when Phase 2 dragon truly dies
-    @EventHandler
+    // Failsafe on EntityDeathEvent: if Phase 1 somehow died, trigger ritual; if Phase 2 died, finish fight
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onTrueDragonDeath(EntityDeathEvent event) {
         if (!(event.getEntity() instanceof EnderDragon dragon)) return;
+        if (dragon.getWorld().getEnvironment() != World.Environment.THE_END) return;
+
+        if (!bossManager.isPhase2() && !bossManager.isInRitual()) {
+            event.getDrops().clear();
+            event.setDroppedExp(0);
+            bossManager.triggerRitualAndRevive(dragon);
+            return;
+        }
+
         if (bossManager.isPhase2()) {
             bossManager.getBossBar().removeAll();
             for (Player p : dragon.getWorld().getPlayers()) {
