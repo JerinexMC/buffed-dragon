@@ -2,6 +2,7 @@ package com.jerinex.dragonboss;
 
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.boss.BarColor;
 import org.bukkit.boss.BarStyle;
 import org.bukkit.boss.BossBar;
@@ -21,7 +22,7 @@ public class BossManager {
     private final AbilityEngine abilityEngine;
     private final Random random = new Random();
 
-    private BossBar bossBar;
+    private final BossBar bossBar;
     private boolean isPhase2 = false;
     private boolean inRitual = false;
     private boolean spawnedFiftyEndermen = false;
@@ -43,12 +44,14 @@ public class BossManager {
             public void run() {
                 World endWorld = Bukkit.getWorlds().stream()
                         .filter(w -> w.getEnvironment() == World.Environment.THE_END)
-                        .findFirst().orElse(null);
+                        .findFirst()
+                        .orElse(null);
                 if (endWorld == null) return;
 
-                EnderDragon dragon = endWorld.getEntitiesByClass(EnderDragon.class).stream().findFirst().orElse(null);
+                EnderDragon dragon = endWorld.getEntitiesByClass(EnderDragon.class).stream()
+                        .findFirst()
+                        .orElse(null);
 
-                // Sync BossBar & Custom Music
                 if (dragon == null && !inRitual) {
                     bossBar.removeAll();
                     return;
@@ -69,16 +72,15 @@ public class BossManager {
 
                 handleMusicLoop(endWorld);
 
-                double maxHp = dragon.getAttribute(Attribute.MAX_HEALTH).getValue();
-                double hp = dragon.getHealth();
-                double ratio = Math.max(0.0, Math.min(1.0, hp / maxHp));
+                AttributeInstance maxHpAttr = dragon.getAttribute(Attribute.MAX_HEALTH);
+                double maxHp = maxHpAttr != null ? maxHpAttr.getValue() : 200.0;
+                double ratio = Math.max(0.0, Math.min(1.0, dragon.getHealth() / maxHp));
                 bossBar.setProgress(ratio);
 
                 if (!isPhase2) {
                     bossBar.setTitle("§d§lENDER DRAGON");
                     bossBar.setColor(BarColor.PINK);
 
-                    // Phase 1 <= 50% HP: Every 3-5 mins Levitation (10s) + Poison III (60s)
                     if (ratio <= 0.50 && System.currentTimeMillis() >= nextHalfHpAbilityTime) {
                         triggerPhase1HalfHpCurse(endWorld, dragon);
                         int min = plugin.getConfig().getInt("phase1.half-hp-cooldown-min-seconds", 180);
@@ -87,13 +89,11 @@ public class BossManager {
                         nextHalfHpAbilityTime = System.currentTimeMillis() + delayMs;
                     }
 
-                    // Phase 1 <= 10% HP: Spawn 50 Buffed Endermen ONCE
                     if (ratio <= 0.10 && !spawnedFiftyEndermen) {
                         spawnedFiftyEndermen = true;
                         spawnEndermanLegion(endWorld, dragon.getLocation());
                     }
                 } else {
-                    // Phase 2 Awakened Boss
                     if (!abilityEngine.isDomainActive()) {
                         bossBar.setTitle("§4§l§k||§r §c§lABYSSAL WORLD-ENDER DRAGON §4§l§k||");
                         bossBar.setColor(BarColor.RED);
@@ -106,7 +106,6 @@ public class BossManager {
                         abilityEngine.triggerRandomBossAbility(endWorld, dragon);
                     }
 
-                    // Check proximity crowd at central fountain for Shinra Tensei
                     abilityEngine.checkFountainCrowding(endWorld, dragon);
                 }
             }
@@ -134,12 +133,11 @@ public class BossManager {
         world.playSound(dragon.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_CURSE, 3.0f, 0.7f);
         for (Player p : world.getPlayers()) {
             if (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE) {
-                p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 200, 1, false, true)); // 10s
-                p.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 1200, 2, false, true));    // 60s Poison III
+                p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 200, 1, false, true));
+                p.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 1200, 2, false, true));
                 p.sendTitle("§5§lGRAVITY INVERTED", "§7The Dragon's venom floods the air...", 10, 50, 15);
             }
         }
-        // Ensure dragon never has levitation/poison
         dragon.removePotionEffect(PotionEffectType.LEVITATION);
         dragon.removePotionEffect(PotionEffectType.POISON);
     }
@@ -159,9 +157,9 @@ public class BossManager {
             ).getLocation().add(0.5, 1.2, 0.5);
 
             Enderman em = (Enderman) world.spawnEntity(spawnLoc, EntityType.ENDERMAN);
-            em.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 6000, 1));      // Strength II (300s)
-            em.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 6000, 2));    // Resistance III (300s)
-            em.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 6000, 1));  // Regen II (300s)
+            em.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 6000, 1));
+            em.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 6000, 2));
+            em.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 6000, 1));
             em.setCustomName("§5Void Enforcer");
             em.setCustomNameVisible(false);
         }
@@ -174,13 +172,11 @@ public class BossManager {
         World world = dyingDragon.getWorld();
         Location ritualCenter = new Location(world, 0.5, 86.0, 0.5);
 
-        // Remove the dying Phase 1 dragon cleanly BEFORE vanilla Free the End advancement or portal triggers
         dyingDragon.remove();
         bossBar.setTitle("§4§l§k|||§r §5§lTHE RITUAL HAS BEGUN §4§l§k|||");
         bossBar.setColor(BarColor.PURPLE);
         bossBar.setProgress(0.0);
 
-        // Stop Phase 1 music & play Death Roar
         String deathRoarSound = plugin.getConfig().getString("sounds.death-roar", "dragonboss:death_roar");
         String p1Music = plugin.getConfig().getString("sounds.phase1-music", "dragonboss:phase1_music");
         for (Player p : world.getPlayers()) {
@@ -191,7 +187,6 @@ public class BossManager {
             p.sendTitle("§4§lIT IS NOT OVER...", "§5Something darker answers the dragon's death...", 10, 70, 20);
         }
 
-        // Ritual Cutscene Sequence (7 seconds total)
         new BukkitRunnable() {
             int tick = 0;
 
@@ -199,22 +194,28 @@ public class BossManager {
             public void run() {
                 tick += 5;
 
-                // Spiral soul/void vortex & lightning at center
                 for (int i = 0; i < 12; i++) {
                     double angle = (tick * 0.25) + (i * Math.PI / 6.0);
                     double radius = 12.0 - (tick / 14.0);
-                    Location pLoc = ritualCenter.clone().add(Math.cos(angle) * radius, (tick % 20) * 0.3, Math.sin(angle) * radius);
+                    Location pLoc = ritualCenter.clone().add(
+                            Math.cos(angle) * radius,
+                            (tick % 20) * 0.3,
+                            Math.sin(angle) * radius
+                    );
                     world.spawnParticle(Particle.SOUL_FIRE_FLAME, pLoc, 6, 0.2, 0.2, 0.2, 0.05);
                     world.spawnParticle(Particle.DRAGON_BREATH, pLoc, 8, 0.3, 0.3, 0.3, 0.08);
                     world.spawnParticle(Particle.PORTAL, pLoc, 15, 0.5, 0.5, 0.5, 0.2);
                 }
 
                 if (tick % 20 == 0) {
-                    world.strikeLightningEffect(ritualCenter.clone().add(random.nextInt(16) - 8, 0, random.nextInt(16) - 8));
+                    world.strikeLightningEffect(ritualCenter.clone().add(
+                            random.nextInt(16) - 8,
+                            0,
+                            random.nextInt(16) - 8
+                    ));
                     world.playSound(ritualCenter, Sound.ENTITY_WARDEN_ROAR, 5.0f, 0.5f);
                 }
 
-                // T=60 ticks (3s): Shatter & Split the Island into 6 deformed chunks!
                 if (tick == 60) {
                     islandSplitter.splitIslandIntoSix(world);
                     for (Player p : world.getPlayers()) {
@@ -224,7 +225,6 @@ public class BossManager {
                     }
                 }
 
-                // T=130 ticks (6.5s): Massive Ritual Shockwave Knockback + Levitation 25s + Slow Falling 45s + Revive!
                 if (tick >= 130) {
                     cancel();
                     completeAwakening(world, ritualCenter);
@@ -234,19 +234,18 @@ public class BossManager {
     }
 
     private void completeAwakening(World world, Location center) {
-        // Knock back everyone within 50 blocks by 30 blocks + apply Levitation (25s) & Slow Falling (45s)
         for (Player p : world.getPlayers()) {
             p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 6.0f, 0.45f);
             p.playSound(p.getLocation(), Sound.ENTITY_WARDEN_SONIC_BOOM, 5.0f, 0.4f);
             p.playSound(p.getLocation(), Sound.ENTITY_WITHER_SPAWN, 5.0f, 0.5f);
 
             if (p.getLocation().distanceSquared(center) <= 50 * 50) {
-                Vector away = p.getLocation().toVector().subtract(center.toVector());
-                away.setY(0);
-                if (away.lengthSquared() < 0.01) away = new Vector(1, 0, 0);
+                Vector away = p.getLocation().toVector().subtract(center.toVector()).setY(0);
+                if (away.lengthSquared() < 0.01) {
+                    away = new Vector(1, 0, 0);
+                }
                 away.normalize();
 
-                // Safely relocate 30 blocks outward onto solid ground or safe air with Slow Falling
                 Location knockTarget = p.getLocation().clone().add(away.multiply(30)).add(0, 4, 0);
                 p.teleport(knockTarget);
 
@@ -256,21 +255,30 @@ public class BossManager {
             p.sendTitle("§4§lABYSSAL DRAGON AWAKENED", "§cSurvive the Cataclysm!", 10, 60, 20);
         }
 
-        // Spawn the Awakened Phase 2 Dragon
         EnderDragon awakened = (EnderDragon) world.spawnEntity(center.clone().add(0, 10, 0), EntityType.ENDER_DRAGON);
         double p2Hp = plugin.getConfig().getDouble("phase2.max-health", 1000.0);
-        awakened.getAttribute(Attribute.MAX_HEALTH).setBaseValue(p2Hp);
+        AttributeInstance maxHpAttr = awakened.getAttribute(Attribute.MAX_HEALTH);
+        if (maxHpAttr != null) {
+            maxHpAttr.setBaseValue(p2Hp);
+        }
         awakened.setHealth(p2Hp);
         awakened.setPhase(EnderDragon.Phase.CIRCLING);
+        awakened.setAI(true);
+        awakened.setAware(true);
         awakened.setCustomName("§4§lABYSSAL WORLD-ENDER DRAGON");
         awakened.setCustomNameVisible(true);
 
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!awakened.isDead() && awakened.isValid()) {
+                awakened.setPhase(EnderDragon.Phase.STRAFING);
+            }
+        }, 5L);
+
         isPhase2 = true;
         inRitual = false;
-        nextMusicLoopTime = 0L; // Force Phase 2 music to start immediately
+        nextMusicLoopTime = 0L;
         handleMusicLoop(world);
 
-        // Spawn the 4 Immortal 40-Hit Ultimate Endermen
         abilityEngine.spawnUltimateSovereigns(world);
     }
 
@@ -280,6 +288,8 @@ public class BossManager {
         spawnedFiftyEndermen = false;
         nextHalfHpAbilityTime = 0L;
         nextMusicLoopTime = 0L;
+        abilityTickCounter = 0;
+        activeDragonId = null;
         abilityEngine.reset();
     }
 
@@ -290,5 +300,6 @@ public class BossManager {
 
     public boolean isPhase2() { return isPhase2; }
     public boolean isInRitual() { return inRitual; }
+    public UUID getActiveDragonId() { return activeDragonId; }
     public BossBar getBossBar() { return bossBar; }
 }
