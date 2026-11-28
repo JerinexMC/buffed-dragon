@@ -1,0 +1,17 @@
+sounds:
+  phase1-music: "dragonboss:phase1_music"
+  phase1-length-seconds: 195
+  death-roar: "dragonboss:death_roar"
+  phase2-music: "dragonboss:phase2_music"
+  phase2-length-seconds: 210
+
+phase1:
+  half-hp-cooldown-min-seconds: 180
+  half-hp-cooldown-max-seconds: 300
+  enderman-army-count: 50
+
+phase2:
+  max-health: 1000.0
+  hits-to-kill-player: 5
+  sovereign-hits-required: 40
+  ability-interval-ticks: 130
