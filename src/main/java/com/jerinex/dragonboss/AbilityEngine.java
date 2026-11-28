@@ -20,6 +20,7 @@ public class AbilityEngine {
     private final Set<UUID> corruptedCrystals = new HashSet<>();
     private boolean domainActive = false;
     private boolean crystalOverdriveActive = false;
+    private boolean rainActive = false;
     private long lastShinraTime = 0L;
 
     public AbilityEngine(DragonBossPlugin plugin) {
@@ -31,22 +32,20 @@ public class AbilityEngine {
         corruptedCrystals.clear();
         domainActive = false;
         crystalOverdriveActive = false;
+        rainActive = false;
     }
 
     public boolean isDomainActive() { return domainActive; }
     public boolean isCrystalOverdriveActive() { return crystalOverdriveActive; }
     public boolean isUltimateSovereign(UUID id) { return sovereignHitsRemaining.containsKey(id); }
 
-    /**
-     * Spawns 4 Ultimate Endermen with infinite HP that only die after 40 hits.
-     */
     public void spawnUltimateSovereigns(World world) {
         int hitsReq = plugin.getConfig().getInt("phase2.sovereign-hits-required", 40);
         for (int i = 0; i < 4; i++) {
             double angle = i * (Math.PI / 2.0) + 0.4;
-            Location loc = new Location(world, Math.cos(angle) * 28, 75, Math.sin(angle) * 28);
+            Location loc = new Location(world, Math.cos(angle) * 26, 72, Math.sin(angle) * 26);
             Location safeLoc = world.getHighestBlockAt(loc).getLocation().add(0.5, 1.5, 0.5);
-            if (safeLoc.getY() < 40) safeLoc.setY(70);
+            if (safeLoc.getY() < 40) safeLoc.setY(68);
 
             Enderman em = (Enderman) world.spawnEntity(safeLoc, EntityType.ENDERMAN);
             if (em.getAttribute(Attribute.SCALE) != null) {
@@ -66,7 +65,7 @@ public class AbilityEngine {
         if (!sovereignHitsRemaining.containsKey(id)) return;
 
         int left = sovereignHitsRemaining.get(id) - 1;
-        em.setHealth(1024.0); // Infinite HP until 40 hits reached
+        em.setHealth(1024.0);
         em.getWorld().playSound(em.getLocation(), Sound.BLOCK_ANVIL_LAND, 1.2f, 1.6f);
         em.getWorld().spawnParticle(Particle.CRIT, em.getLocation().add(0, 1.5, 0), 15, 0.4, 0.6, 0.4, 0.1);
 
@@ -83,69 +82,101 @@ public class AbilityEngine {
     }
 
     public void triggerRandomBossAbility(World world, EnderDragon dragon) {
-        List<Player> targets = getSurvivalPlayers(world);
+        List<Player> targets = getActivePlayers(world);
         if (targets.isEmpty()) return;
 
-        int roll = random.nextInt(7);
+        int roll = random.nextInt(9);
         switch (roll) {
-            case 0 -> castDragonBallBarrage(world, dragon, targets);
-            case 1 -> castDragonBreathCarpet(world, dragon, targets);
-            case 2 -> castAbyssalDomain(world, dragon, targets);
-            case 3 -> castSingularityPull(world, dragon, targets);
-            case 4 -> castFlashStep(world, dragon, targets);
-            case 5 -> castWingBladeSlashes(world, dragon);
-            case 6 -> castPersonalDomains(world, targets);
+            case 0, 1 -> startOneMinuteFireballRain(world, dragon);
+            case 2 -> castDragonBreathCarpet(world, dragon, targets);
+            case 3 -> castAbyssalDomain(world, dragon, targets);
+            case 4 -> castSingularityPull(world, dragon, targets);
+            case 5 -> castFlashStep(world, dragon, targets);
+            case 6 -> castWingBladeSlashes(world, dragon);
+            case 7 -> castPersonalDomains(world, targets);
+            case 8 -> castVoidLightningAndMeteorSlam(world, dragon, targets);
         }
     }
 
-    // 1. Shooting a shit ton of Dragon Fireballs at players
-    private void castDragonBallBarrage(World world, EnderDragon dragon, List<Player> targets) {
-        world.playSound(dragon.getLocation(), Sound.ENTITY_ENDER_DRAGON_SHOOT, 5.0f, 0.6f);
+    // Continuous 1-MINUTE (1200 ticks) rain of Dragon Fireballs + regular Fireballs ("dragon balls & fireballs")
+    public void startOneMinuteFireballRain(World world, EnderDragon dragon) {
+        if (rainActive) return;
+        rainActive = true;
+
+        for (Player p : getActivePlayers(world)) {
+            p.sendTitle("§6§lCATACLYSM RAIN", "§cDragon Fireballs & Fireballs rain for 60 seconds!", 10, 50, 15);
+            p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 4.0f, 0.5f);
+        }
+
         new BukkitRunnable() {
-            int waves = 0;
+            int ticksElapsed = 0;
 
             @Override
             public void run() {
-                if (waves++ >= 5 || dragon.isDead()) {
+                ticksElapsed += 6;
+                if (ticksElapsed >= 1200 || dragon.isDead() || !dragon.isValid()) {
+                    rainActive = false;
                     cancel();
                     return;
                 }
-                for (Player p : targets) {
-                    if (!p.getWorld().equals(world)) continue;
-                    for (int i = 0; i < 3; i++) {
-                        Location spawn = dragon.getLocation().add(random.nextInt(8) - 4, -2, random.nextInt(8) - 4);
-                        Vector dir = p.getLocation().add(random.nextInt(6) - 3, 1, random.nextInt(6) - 3)
-                                .toVector().subtract(spawn.toVector()).normalize().multiply(1.45);
-                        DragonFireball fb = (DragonFireball) world.spawnEntity(spawn, EntityType.DRAGON_FIREBALL);
-                        fb.setShooter(dragon);
-                        fb.setDirection(dir);
-                        fb.setVelocity(dir);
+
+                List<Player> players = getActivePlayers(world);
+                if (players.isEmpty()) return;
+
+                // Spawn 3-5 projectiles every 6 ticks across the arena and aimed near players
+                int count = 3 + random.nextInt(3);
+                for (int i = 0; i < count; i++) {
+                    Player anchor = players.get(random.nextInt(players.size()));
+                    double spreadX = random.nextInt(36) - 18;
+                    double spreadZ = random.nextInt(36) - 18;
+                    Location spawnLoc = new Location(
+                            world,
+                            anchor.getLocation().getX() + spreadX,
+                            Math.min(135, Math.max(78, anchor.getLocation().getY() + 26)),
+                            anchor.getLocation().getZ() + spreadZ
+                    );
+
+                    Vector dir = anchor.getLocation().add(random.nextInt(8) - 4, 0, random.nextInt(8) - 4)
+                            .toVector().subtract(spawnLoc.toVector()).normalize().multiply(1.35);
+
+                    if (random.nextBoolean()) {
+                        DragonFireball dBall = (DragonFireball) world.spawnEntity(spawnLoc, EntityType.DRAGON_FIREBALL);
+                        dBall.setShooter(dragon);
+                        dBall.setDirection(dir);
+                        dBall.setVelocity(dir);
+                    } else {
+                        Fireball fBall = (Fireball) world.spawnEntity(spawnLoc, EntityType.FIREBALL);
+                        fBall.setShooter(dragon);
+                        fBall.setDirection(dir);
+                        fBall.setVelocity(dir);
+                        fBall.setYield(3.0f);
                     }
                 }
-                world.playSound(dragon.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 4.0f, 0.5f);
+
+                if (ticksElapsed % 24 == 0) {
+                    world.playSound(dragon.getLocation(), Sound.ENTITY_ENDER_DRAGON_SHOOT, 4.0f, 0.65f);
+                }
             }
-        }.runTaskTimer(plugin, 0L, 8L);
+        }.runTaskTimer(plugin, 0L, 6L);
     }
 
-    // 2. A lot of Dragon's Breath all over the place
     private void castDragonBreathCarpet(World world, EnderDragon dragon, List<Player> targets) {
         world.playSound(dragon.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 5.0f, 0.7f);
-        for (int i = 0; i < 16; i++) {
+        for (int i = 0; i < 18; i++) {
             Player anchor = targets.get(random.nextInt(targets.size()));
             Location spot = anchor.getLocation().clone().add(random.nextInt(26) - 13, 0, random.nextInt(26) - 13);
             spot = world.getHighestBlockAt(spot).getLocation().add(0.5, 1.0, 0.5);
 
             AreaEffectCloud cloud = (AreaEffectCloud) world.spawnEntity(spot, EntityType.AREA_EFFECT_CLOUD);
             cloud.setParticle(Particle.DRAGON_BREATH);
-            cloud.setRadius(4.2f);
-            cloud.setDuration(160); // 8 seconds
+            cloud.setRadius(4.5f);
+            cloud.setDuration(180);
             cloud.setSource(dragon);
             cloud.addCustomEffect(new PotionEffect(PotionEffectType.INSTANT_DAMAGE, 1, 1), true);
-            cloud.addCustomEffect(new PotionEffect(PotionEffectType.WITHER, 80, 1), true);
+            cloud.addCustomEffect(new PotionEffect(PotionEffectType.WITHER, 100, 1), true);
         }
     }
 
-    // 3. Domain Expansion: Abyssal Horizon
     private void castAbyssalDomain(World world, EnderDragon dragon, List<Player> targets) {
         if (domainActive) return;
         domainActive = true;
@@ -161,7 +192,6 @@ public class AbilityEngine {
             p.sendTitle("§5§lDOMAIN EXPANSION", "§8Abyssal Horizon", 5, 45, 10);
         }
 
-        // Make all Endermen hyper-aggressive onto players
         for (Enderman em : world.getEntitiesByClass(Enderman.class)) {
             Player nearest = targets.get(random.nextInt(targets.size()));
             em.setTarget(nearest);
@@ -171,7 +201,6 @@ public class AbilityEngine {
         Bukkit.getScheduler().runTaskLater(plugin, () -> domainActive = false, 300L);
     }
 
-    // 4. Temporary Personal Domains (Traps each player in a temporary obsidian/void cage)
     private void castPersonalDomains(World world, List<Player> targets) {
         for (Player p : targets) {
             p.playSound(p.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 3.0f, 0.4f);
@@ -195,7 +224,6 @@ public class AbilityEngine {
                 }
             }
 
-            // Spawn 1 shadow enderman inside with them & dissolve cage after 7 seconds
             Enderman shade = (Enderman) world.spawnEntity(center.clone().add(2, 0.5, 2), EntityType.ENDERMAN);
             shade.setCustomName("§8Domain Phantom");
             shade.setTarget(p);
@@ -211,11 +239,10 @@ public class AbilityEngine {
         }
     }
 
-    // 5. Shinra Tensei (Almighty Push when crowding fountain)
     public void checkFountainCrowding(World world, EnderDragon dragon) {
         if (System.currentTimeMillis() - lastShinraTime < 15000L) return;
         Location fountain = new Location(world, 0.5, 65.0, 0.5);
-        long nearby = getSurvivalPlayers(world).stream()
+        long nearby = getActivePlayers(world).stream()
                 .filter(p -> p.getLocation().distanceSquared(fountain) <= 14 * 14)
                 .count();
 
@@ -226,10 +253,9 @@ public class AbilityEngine {
             world.spawnParticle(Particle.SONIC_BOOM, fountain.clone().add(0, 2, 0), 12, 4, 2, 4, 0.1);
             world.spawnParticle(Particle.CLOUD, fountain.clone().add(0, 1, 0), 120, 6, 1, 6, 0.4);
 
-            for (Player p : getSurvivalPlayers(world)) {
+            for (Player p : getActivePlayers(world)) {
                 if (p.getLocation().distanceSquared(fountain) <= 22 * 22) {
-                    Vector push = p.getLocation().toVector().subtract(fountain.toVector());
-                    push.setY(0);
+                    Vector push = p.getLocation().toVector().subtract(fountain.toVector()).setY(0);
                     if (push.lengthSquared() < 0.01) push = new Vector(1, 0, 0);
                     push.normalize();
                     Location dest = p.getLocation().clone().add(push.multiply(28)).add(0, 3, 0);
@@ -241,18 +267,15 @@ public class AbilityEngine {
         }
     }
 
-    // 6. Singularity Pull (Chibaku Tensei — pure Levitation + Slow Falling, ZERO player velocity edits)
     private void castSingularityPull(World world, EnderDragon dragon, List<Player> targets) {
         Location core = new Location(world, 0.5, 98.0, 0.5);
         world.playSound(core, Sound.BLOCK_BEACON_DEACTIVATE, 6.0f, 0.4f);
 
         for (Player p : targets) {
             p.sendTitle("§5§lCHIBAKU TENSEI", "§dGravity is collapsing!", 5, 40, 10);
-            // Levitation amplifier 7 pulls players rapidly upward for 3 seconds (60 ticks)
             p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 60, 7, false, true));
         }
 
-        // Visual black hole core particles
         new BukkitRunnable() {
             int t = 0;
 
@@ -264,7 +287,6 @@ public class AbilityEngine {
                 if (t >= 60) {
                     cancel();
                     world.playSound(core, Sound.ENTITY_WARDEN_SONIC_BOOM, 6.0f, 0.4f);
-                    // Drop them cleanly without velocity glitches; brief Slow Falling prevents instant Void clip
                     for (Player p : targets) {
                         p.removePotionEffect(PotionEffectType.LEVITATION);
                         p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 35, 0));
@@ -274,7 +296,6 @@ public class AbilityEngine {
         }.runTaskTimer(plugin, 0L, 5L);
     }
 
-    // 7. Flash Step (Sonído / Shunpo)
     private void castFlashStep(World world, EnderDragon dragon, List<Player> targets) {
         Player victim = targets.get(random.nextInt(targets.size()));
         world.spawnParticle(Particle.PORTAL, dragon.getLocation(), 120, 3, 3, 3, 0.5);
@@ -288,13 +309,11 @@ public class AbilityEngine {
         world.playSound(strikeLoc, Sound.ITEM_SHIELD_BREAK, 4.0f, 0.7f);
         world.spawnParticle(Particle.SWEEP_ATTACK, victim.getLocation().add(0, 1.2, 0), 8, 1.5, 1.0, 1.5, 0.1);
 
-        // Disable shield for 5s (100 ticks) & deal 5-tap damage
         victim.setCooldown(Material.SHIELD, 100);
-        applyFiveTapDamage(victim, dragon);
+        applyFiveTapDamage(victim);
         victim.sendMessage("§4§l[FLASH STEP] §cYour shield was shattered for 5 seconds!");
     }
 
-    // 8. Wing-Blade Wind Slashes (4 directional crescent arcs)
     private void castWingBladeSlashes(World world, EnderDragon dragon) {
         Location origin = dragon.getLocation().clone();
         world.playSound(origin, Sound.ENTITY_ENDER_DRAGON_FLAP, 5.0f, 0.5f);
@@ -321,9 +340,9 @@ public class AbilityEngine {
                     world.spawnParticle(Particle.SWEEP_ATTACK, ground, 6, 2.5, 0.3, 2.5, 0);
                     world.spawnParticle(Particle.CLOUD, ground, 10, 2.5, 0.2, 2.5, 0.05);
 
-                    for (Player p : getSurvivalPlayers(world)) {
+                    for (Player p : getActivePlayers(world)) {
                         if (p.getLocation().distanceSquared(ground) <= 3.2 * 3.2) {
-                            applyFiveTapDamage(p, dragon);
+                            applyFiveTapDamage(p);
                         }
                     }
                 }
@@ -331,17 +350,30 @@ public class AbilityEngine {
         }.runTaskTimer(plugin, 0L, 2L);
     }
 
-    // 9. Crystal Overdrive (Triggered when a crystal is destroyed in Phase 2)
+    private void castVoidLightningAndMeteorSlam(World world, EnderDragon dragon, List<Player> targets) {
+        world.playSound(dragon.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 6.0f, 0.45f);
+        for (Player p : targets) {
+            for (int i = 0; i < 4; i++) {
+                Location strike = p.getLocation().clone().add(random.nextInt(12) - 6, 0, random.nextInt(12) - 6);
+                world.strikeLightningEffect(strike);
+                if (p.getLocation().distanceSquared(strike) <= 3.5 * 3.5) {
+                    applyFiveTapDamage(p);
+                }
+            }
+            world.spawnParticle(Particle.SONIC_BOOM, p.getLocation().add(0, 1, 0), 2);
+            p.playSound(p.getLocation(), Sound.ENTITY_WARDEN_SONIC_BOOM, 4.0f, 0.55f);
+        }
+    }
+
     public void triggerCrystalOverdrive(World world, Location crystalLoc) {
         crystalOverdriveActive = true;
         world.playSound(crystalLoc, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 5.0f, 0.5f);
         world.strikeLightningEffect(crystalLoc);
 
-        for (Player p : getSurvivalPlayers(world)) {
+        for (Player p : getActivePlayers(world)) {
             p.sendTitle("§6§lCRYSTAL OVERDRIVE", "§cThe Dragon absorbs the shattered energy!", 5, 40, 10);
         }
 
-        // Respawn a temporary Corrupted Crystal after 8 seconds that fires Guardian lasers
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             EnderCrystal corrupted = (EnderCrystal) world.spawnEntity(crystalLoc, EntityType.END_CRYSTAL);
             corrupted.setCustomName("§c§lCORRUPTED CRYSTAL");
@@ -360,7 +392,7 @@ public class AbilityEngine {
                         cancel();
                         return;
                     }
-                    for (Player p : getSurvivalPlayers(world)) {
+                    for (Player p : getActivePlayers(world)) {
                         if (p.getLocation().distanceSquared(corrupted.getLocation()) <= 24 * 24) {
                             corrupted.setBeamTarget(p.getLocation().getBlock().getLocation());
                             p.damage(3.0);
@@ -373,29 +405,23 @@ public class AbilityEngine {
         }, 160L);
     }
 
-    /**
-     * Strictly 5-taps any player regardless of armor or enchantments.
-     */
-    public void applyFiveTapDamage(Player player, Entity source) {
+    public void applyFiveTapDamage(Player player) {
         int hitsToKill = plugin.getConfig().getInt("phase2.hits-to-kill-player", 5);
-        double maxHp = player.getAttribute(Attribute.MAX_HEALTH).getValue();
+        double maxHp = player.getAttribute(Attribute.MAX_HEALTH) != null
+                ? player.getAttribute(Attribute.MAX_HEALTH).getValue()
+                : 20.0;
         double exactDamage = (maxHp / hitsToKill) + 0.25;
-
         double newHp = player.getHealth() - exactDamage;
+
         player.playHurtAnimation(0);
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_PLAYER_HURT, 1.5f, 0.7f);
-
-        if (newHp <= 0.0) {
-            player.setHealth(0.0);
-        } else {
-            player.setHealth(newHp);
-        }
+        player.setHealth(Math.max(0.0, newHp));
     }
 
-    private List<Player> getSurvivalPlayers(World world) {
+    private List<Player> getActivePlayers(World world) {
         List<Player> list = new ArrayList<>();
         for (Player p : world.getPlayers()) {
-            if (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE) {
+            if (p.getGameMode() != GameMode.SPECTATOR) {
                 list.add(p);
             }
         }
