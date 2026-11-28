@@ -18,7 +18,7 @@ import java.util.UUID;
 public class BossManager {
 
     private final DragonBossPlugin plugin;
-    private final IslandSplitter islandSplitter;
+    private final SphereArena sphereArena;
     private final AbilityEngine abilityEngine;
     private final Random random = new Random();
 
@@ -29,11 +29,12 @@ public class BossManager {
     private long nextHalfHpAbilityTime = 0L;
     private long nextMusicLoopTime = 0L;
     private int abilityTickCounter = 0;
+    private double orbitAngle = 0.0;
     private UUID activeDragonId;
 
-    public BossManager(DragonBossPlugin plugin, IslandSplitter islandSplitter, AbilityEngine abilityEngine) {
+    public BossManager(DragonBossPlugin plugin, SphereArena sphereArena, AbilityEngine abilityEngine) {
         this.plugin = plugin;
-        this.islandSplitter = islandSplitter;
+        this.sphereArena = sphereArena;
         this.abilityEngine = abilityEngine;
         this.bossBar = Bukkit.createBossBar("§d§lENDER DRAGON", BarColor.PINK, BarStyle.SOLID);
     }
@@ -94,13 +95,17 @@ public class BossManager {
                         spawnEndermanLegion(endWorld, dragon.getLocation());
                     }
                 } else {
+                    // Enforce infinite Strength IV and active flight path so the final dragon is always aggressive
+                    dragon.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 999999, 3, true, false));
+                    drivePhase2Flight(endWorld, dragon);
+
                     if (!abilityEngine.isDomainActive()) {
                         bossBar.setTitle("§4§l§k||§r §c§lABYSSAL WORLD-ENDER DRAGON §4§l§k||");
                         bossBar.setColor(BarColor.RED);
                     }
 
                     abilityTickCounter += 10;
-                    int interval = plugin.getConfig().getInt("phase2.ability-interval-ticks", 130);
+                    int interval = plugin.getConfig().getInt("phase2.ability-interval-ticks", 90);
                     if (abilityTickCounter >= interval) {
                         abilityTickCounter = 0;
                         abilityEngine.triggerRandomBossAbility(endWorld, dragon);
@@ -110,6 +115,24 @@ public class BossManager {
                 }
             }
         }.runTaskTimer(plugin, 20L, 10L);
+    }
+
+    private void drivePhase2Flight(World world, EnderDragon dragon) {
+        if (dragon.getPhase() == EnderDragon.Phase.ROAR || dragon.getPhase() == EnderDragon.Phase.DYING) {
+            return;
+        }
+        orbitAngle += 0.14;
+        double x = Math.cos(orbitAngle) * 34.0;
+        double z = Math.sin(orbitAngle) * 34.0;
+        double y = 84.0 + Math.sin(orbitAngle * 2.0) * 10.0;
+
+        Location target = new Location(world, x, y, z);
+        Vector move = target.toVector().subtract(dragon.getLocation().toVector());
+        if (move.lengthSquared() > 0.01) {
+            move.normalize().multiply(1.35);
+            dragon.setVelocity(move);
+        }
+        dragon.setPhase(EnderDragon.Phase.STRAFING);
     }
 
     private void handleMusicLoop(World endWorld) {
@@ -132,7 +155,7 @@ public class BossManager {
         world.playSound(dragon.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 5.0f, 0.6f);
         world.playSound(dragon.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_CURSE, 3.0f, 0.7f);
         for (Player p : world.getPlayers()) {
-            if (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE) {
+            if (p.getGameMode() != GameMode.SPECTATOR) {
                 p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 200, 1, false, true));
                 p.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 1200, 2, false, true));
                 p.sendTitle("§5§lGRAVITY INVERTED", "§7The Dragon's venom floods the air...", 10, 50, 15);
@@ -170,7 +193,7 @@ public class BossManager {
         inRitual = true;
 
         World world = dyingDragon.getWorld();
-        Location ritualCenter = new Location(world, 0.5, 86.0, 0.5);
+        Location ritualCenter = new Location(world, 0.5, 75.0, 0.5);
 
         dyingDragon.remove();
         bossBar.setTitle("§4§l§k|||§r §5§lTHE RITUAL HAS BEGUN §4§l§k|||");
@@ -199,7 +222,7 @@ public class BossManager {
                     double radius = 12.0 - (tick / 14.0);
                     Location pLoc = ritualCenter.clone().add(
                             Math.cos(angle) * radius,
-                            (tick % 20) * 0.3,
+                            10.0 + (tick % 20) * 0.3,
                             Math.sin(angle) * radius
                     );
                     world.spawnParticle(Particle.SOUL_FIRE_FLAME, pLoc, 6, 0.2, 0.2, 0.2, 0.05);
@@ -216,15 +239,17 @@ public class BossManager {
                     world.playSound(ritualCenter, Sound.ENTITY_WARDEN_ROAR, 5.0f, 0.5f);
                 }
 
-                if (tick == 60) {
-                    islandSplitter.splitIslandIntoSix(world);
+                // T=40 ticks (2s): Spawn massive unbreakable Black Concrete Sphere (~130 blocks across)
+                if (tick == 40) {
+                    sphereArena.spawnBlackConcreteSphere(world, ritualCenter);
                     for (Player p : world.getPlayers()) {
                         p.playSound(p.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 4.0f, 0.4f);
                         p.playSound(p.getLocation(), Sound.BLOCK_END_PORTAL_SPAWN, 3.0f, 0.5f);
-                        p.sendTitle("§c§lTHE END SHATTERS!", "§7The island fractures into the abyss!", 5, 45, 10);
+                        p.sendTitle("§8§lVOID SPHERE SEALED", "§7An unbreakable black cage encloses the arena!", 5, 45, 10);
                     }
                 }
 
+                // T=130 ticks (6.5s): Knockback within 50 blocks + Levitation 25s + Slow Falling 45s + Revive!
                 if (tick >= 130) {
                     cancel();
                     completeAwakening(world, ritualCenter);
@@ -255,24 +280,19 @@ public class BossManager {
             p.sendTitle("§4§lABYSSAL DRAGON AWAKENED", "§cSurvive the Cataclysm!", 10, 60, 20);
         }
 
-        EnderDragon awakened = (EnderDragon) world.spawnEntity(center.clone().add(0, 10, 0), EntityType.ENDER_DRAGON);
+        EnderDragon awakened = (EnderDragon) world.spawnEntity(center.clone().add(0, 12, 0), EntityType.ENDER_DRAGON);
         double p2Hp = plugin.getConfig().getDouble("phase2.max-health", 1000.0);
         AttributeInstance maxHpAttr = awakened.getAttribute(Attribute.MAX_HEALTH);
         if (maxHpAttr != null) {
             maxHpAttr.setBaseValue(p2Hp);
         }
         awakened.setHealth(p2Hp);
-        awakened.setPhase(EnderDragon.Phase.CIRCLING);
         awakened.setAI(true);
         awakened.setAware(true);
+        awakened.setPhase(EnderDragon.Phase.STRAFING);
+        awakened.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 999999, 3, true, false));
         awakened.setCustomName("§4§lABYSSAL WORLD-ENDER DRAGON");
         awakened.setCustomNameVisible(true);
-
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (!awakened.isDead() && awakened.isValid()) {
-                awakened.setPhase(EnderDragon.Phase.STRAFING);
-            }
-        }, 5L);
 
         isPhase2 = true;
         inRitual = false;
@@ -280,6 +300,17 @@ public class BossManager {
         handleMusicLoop(world);
 
         abilityEngine.spawnUltimateSovereigns(world);
+        // Kick off an immediate fireball rain opener + ability cycle
+        abilityEngine.startOneMinuteFireballRain(world, awakened);
+    }
+
+    public void handleFinalDragonDefeated(World world) {
+        bossBar.removeAll();
+        sphereArena.clearSphere(world);
+        for (Player p : world.getPlayers()) {
+            p.sendTitle("§6§lTHE ABYSSAL DRAGON FALLS", "§aThe Void Sphere shatters and peace returns!", 10, 80, 20);
+        }
+        resetState();
     }
 
     public void resetState() {
@@ -300,6 +331,5 @@ public class BossManager {
 
     public boolean isPhase2() { return isPhase2; }
     public boolean isInRitual() { return inRitual; }
-    public UUID getActiveDragonId() { return activeDragonId; }
     public BossBar getBossBar() { return bossBar; }
 }
