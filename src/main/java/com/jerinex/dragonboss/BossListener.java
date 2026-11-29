@@ -36,7 +36,6 @@ public class BossListener implements Listener {
         return null;
     }
 
-    // Keep the Black Concrete Sphere completely unbreakable while Phase 2 boss is alive
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSphereBlockBreak(BlockBreakEvent event) {
         if (bossManager.isPhase2() && sphereArena.isSphereBlock(event.getBlock())) {
@@ -49,6 +48,24 @@ public class BossListener implements Listener {
     public void onSphereExplode(EntityExplodeEvent event) {
         if (!bossManager.isPhase2()) return;
         event.blockList().removeIf(sphereArena::isSphereBlock);
+    }
+
+    // Anti-Mace counter when attacking the Phase 2 dragon with a Mace
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onAntiMaceAttack(EntityDamageByEntityEvent event) {
+        if (!bossManager.isPhase2()) return;
+        EnderDragon dragon = resolveDragon(event.getEntity());
+        if (dragon == null) return;
+        if (!(event.getDamager() instanceof Player attacker)) return;
+
+        if (attacker.getInventory().getItemInMainHand().getType() == Material.MACE) {
+            event.setCancelled(true);
+            Location dLoc = dragon.getLocation();
+            attacker.getWorld().playSound(dLoc, Sound.ENTITY_WARDEN_SONIC_BOOM, 5.0f, 0.5f);
+            attacker.getWorld().spawnParticle(Particle.SONIC_BOOM, attacker.getLocation().add(0, 1, 0), 3);
+            attacker.sendTitle("§4§lANTI-MACE COUNTER", "§cMace smashes are punished by the Abyssal Dragon!", 5, 35, 10);
+            abilityEngine.applyFiveTapDamage(attacker);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
