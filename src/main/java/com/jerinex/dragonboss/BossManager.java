@@ -36,6 +36,9 @@ public class BossManager {
     private int abilityTickCounter = 0;
     private int sculkDamageTickCounter = 0;
     private double orbitAngle = 0.0;
+    private Location lastFlightCheckLocation;
+    private int consecutiveStuckChecks = 0;
+    private long lastFlightAssistTick = 0L;
     private UUID finalDragonId;
 
     public BossManager(DragonBossPlugin plugin, SphereArena sphereArena, AbilityEngine abilityEngine) {
@@ -157,22 +160,81 @@ public class BossManager {
         return dragons.get(0);
     }
 
+    /**
+     * Hybrid flight controller. Vanilla dragon AI is the primary movement system.
+     * We only intervene if the dragon has genuinely stopped moving for several
+     * checks, so abilities that teleport or reposition it are not fought every tick.
+     */
     private void drivePhase2Flight(World world, EnderDragon dragon) {
-        if (dragon.getPhase() == EnderDragon.Phase.ROAR_BEFORE_ATTACK || dragon.getPhase() == EnderDragon.Phase.DYING) {
+        if (!dragon.isValid() || dragon.isDead()) return;
+
+        EnderDragon.Phase phase = dragon.getPhase();
+        if (phase == EnderDragon.Phase.ROAR_BEFORE_ATTACK
+                || phase == EnderDragon.Phase.DYING
+                || phase == EnderDragon.Phase.LAND_ON_PORTAL
+                || phase == EnderDragon.Phase.LEAVE_PORTAL) {
+            lastFlightCheckLocation = dragon.getLocation().clone();
+            consecutiveStuckChecks = 0;
             return;
         }
-        orbitAngle += 0.14;
-        double x = Math.cos(orbitAngle) * 34.0;
-        double z = Math.sin(orbitAngle) * 34.0;
-        double y = 84.0 + Math.sin(orbitAngle * 2.0) * 10.0;
 
-        Location target = new Location(world, x, y, z);
-        Vector move = target.toVector().subtract(dragon.getLocation().toVector());
-        if (move.lengthSquared() > 0.01) {
-            move.normalize().multiply(1.35);
-            dragon.setVelocity(move);
+        Location current = dragon.getLocation();
+        if (lastFlightCheckLocation == null
+                || !lastFlightCheckLocation.getWorld().equals(current.getWorld())) {
+            lastFlightCheckLocation = current.clone();
+            consecutiveStuckChecks = 0;
+            return;
         }
-        dragon.setPhase(EnderDragon.Phase.STRAFING);
+
+        double movedSquared = current.distanceSquared(lastFlightCheckLocation);
+        lastFlightCheckLocation = current.clone();
+
+        // Normal vanilla flight or an ability movement: leave it alone.
+        if (movedSquared >= 0.64) { // at least 0.8 blocks per 10-tick check
+            consecutiveStuckChecks = 0;
+            return;
+        }
+
+        consecutiveStuckChecks++;
+        if (consecutiveStuckChecks < 4) return; // 40 ticks without meaningful movement
+
+        long now = dragon.getWorld().getFullTime();
+        if (now - lastFlightAssistTick < 40L) return;
+        lastFlightAssistTick = now;
+        consecutiveStuckChecks = 0;
+
+        // Restore vanilla AI and its normal circling controller before nudging it.
+        dragon.setAI(true);
+        dragon.setAware(true);
+        dragon.setPhase(EnderDragon.Phase.CIRCLING);
+
+        orbitAngle += 0.9;
+        double radius = 30.0 + (random.nextDouble() * 8.0);
+        double targetX = Math.cos(orbitAngle) * radius;
+        double targetZ = Math.sin(orbitAngle) * radius;
+
+        Player targetPlayer = world.getPlayers().stream()
+                .filter(player -> player.getGameMode() != GameMode.SPECTATOR)
+                .min(Comparator.comparingDouble(player ->
+                        player.getLocation().distanceSquared(current)))
+                .orElse(null);
+
+        // Aim around the arena and bias toward players when there is someone to fight.
+        if (targetPlayer != null) {
+            targetX = (targetX * 0.65) + (targetPlayer.getLocation().getX() * 0.35);
+            targetZ = (targetZ * 0.65) + (targetPlayer.getLocation().getZ() * 0.35);
+        }
+
+        Location flightTarget = new Location(world, targetX,
+                Math.max(75.0, Math.min(115.0, current.getY() + 12.0)), targetZ);
+        Vector boost = flightTarget.toVector().subtract(current.toVector());
+        if (boost.lengthSquared() < 0.01) boost = new Vector(1.0, 0.35, 0.0);
+        boost.normalize().multiply(1.15);
+        boost.setY(Math.max(0.28, boost.getY()));
+        dragon.setVelocity(boost);
+
+        world.spawnParticle(Particle.PORTAL, current.clone().add(0, 1.5, 0),
+                18, 0.8, 0.5, 0.8, 0.05);
     }
 
     private void handleMusicLoop(World endWorld) {
@@ -344,7 +406,8 @@ public class BossManager {
         awakened.setAware(true);
         awakened.setPersistent(true);
         awakened.setRemoveWhenFarAway(false);
-        awakened.setPhase(EnderDragon.Phase.STRAFING);
+        awakened.setPhase(EnderDragon.Phase.CIRCLING);
+        awakened.setVelocity(new Vector(0.0, 0.55, 1.0));
         awakened.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 999999, 3, true, false));
         awakened.setCustomName("§4§lABYSSAL WORLD-ENDER DRAGON");
         awakened.setCustomNameVisible(true);
@@ -354,6 +417,9 @@ public class BossManager {
         sculkInvasionTriggered = false;
         phase2StartTime = System.currentTimeMillis();
         finalDragonId = awakened.getUniqueId();
+        lastFlightCheckLocation = awakened.getLocation().clone();
+        consecutiveStuckChecks = 0;
+        lastFlightAssistTick = 0L;
         nextMusicLoopTime = 0L;
         nextBlockEatTime = System.currentTimeMillis() + 65000L;
         handleMusicLoop(world);
@@ -382,6 +448,10 @@ public class BossManager {
         nextBlockEatTime = 0L;
         abilityTickCounter = 0;
         sculkDamageTickCounter = 0;
+        orbitAngle = 0.0;
+        lastFlightCheckLocation = null;
+        consecutiveStuckChecks = 0;
+        lastFlightAssistTick = 0L;
         finalDragonId = null;
         abilityEngine.reset();
     }
