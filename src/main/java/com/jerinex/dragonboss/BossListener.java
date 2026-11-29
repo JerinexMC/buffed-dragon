@@ -50,7 +50,14 @@ public class BossListener implements Listener {
         event.blockList().removeIf(sphereArena::isSphereBlock);
     }
 
-    // Anti-Mace counter when attacking the Phase 2 dragon with a Mace
+    // Half damage for Weak Wardens (melee + sonic boom)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onWeakWardenDamagePlayer(EntityDamageByEntityEvent event) {
+        if (abilityEngine.isWeakWarden(event.getDamager().getUniqueId())) {
+            event.setDamage(event.getDamage() * 0.5);
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onAntiMaceAttack(EntityDamageByEntityEvent event) {
         if (!bossManager.isPhase2()) return;
