@@ -1,112 +1,65 @@
 package com.jerinex.dragonboss;
 
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.Player;
 
-import java.util.*;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
-public class IslandSplitter {
+public final class IslandSplitter {
 
     private final DragonBossPlugin plugin;
-    private final Random random = new Random();
+    private final Set<Location> carvedBlocks = new HashSet<>();
 
     public IslandSplitter(DragonBossPlugin plugin) {
         this.plugin = plugin;
     }
 
     /**
-     * Fractures the main End island (radius ~115 around 0,0) into 6 deformed, jagged floating islands
-     * while leaving all Bedrock (fountain + gateway portals) completely untouched.
+     * Carves a cosmetic fissure line on the island floor within 200 blocks of the dragon.
+     * Does not alter boss phases or trigger rituals.
      */
-    public void splitIslandIntoSix(World endWorld) {
-        // Generate 6 irregular radial shift vectors + angular sector boundaries
-        double[] sectorAngles = new double[6];
-        for (int i = 0; i < 6; i++) {
-            sectorAngles[i] = (i * (Math.PI * 2.0 / 6.0)) + (random.nextDouble() * 0.45 - 0.225);
-        }
-        Arrays.sort(sectorAngles);
-
-        int[] shiftX = new int[6];
-        int[] shiftY = new int[6];
-        int[] shiftZ = new int[6];
-        double[] angleJitter = new double[6];
-
-        for (int i = 0; i < 6; i++) {
-            double midAngle = sectorAngles[i] + (Math.PI / 6.0);
-            int pushDist = 14 + random.nextInt(12); // 14 to 25 blocks outward gap
-            shiftX[i] = (int) Math.round(Math.cos(midAngle) * pushDist);
-            shiftZ[i] = (int) Math.round(Math.sin(midAngle) * pushDist);
-            shiftY[i] = random.nextInt(15) - 7; // -7 to +7 vertical deformity
-            angleJitter[i] = random.nextDouble() * 100.0;
+    public void splitAlongDirection(Location dragonOrigin, double yawDegrees, int length, List<Player> nearbyPlayers) {
+        World world = dragonOrigin.getWorld();
+        if (world == null || !plugin.getConfig().getBoolean("arena.island-split-enabled", false)) {
+            return;
         }
 
-        // Snapshot all non-bedrock blocks on the main island
-        Map<Location, BlockData> blocksToMove = new HashMap<>();
-        List<Block> blocksToClear = new ArrayList<>();
-
-        int radius = 115;
-        for (int x = -radius; x <= radius; x++) {
-            for (int z = -radius; z <= radius; z++) {
-                if (x * x + z * z > radius * radius) continue;
-                for (int y = 10; y <= 110; y++) {
-                    Block block = endWorld.getBlockAt(x, y, z);
-                    Material type = block.getType();
-                    if (type.isAir() || type == Material.BEDROCK) continue;
-
-                    // Keep obsidian pillars partially anchored near bedrock or let them fracture naturally
-                    double baseAngle = Math.atan2(z, x);
-                    if (baseAngle < 0) baseAngle += Math.PI * 2.0;
-
-                    // Organic jagged noise so cracks aren't straight lines
-                    double noise = Math.sin(x * 0.09 + z * 0.07) * 0.28 + Math.cos(z * 0.11 - x * 0.05) * 0.22;
-                    double warpedAngle = (baseAngle + noise + Math.PI * 4.0) % (Math.PI * 2.0);
-
-                    int sector = 0;
-                    for (int i = 0; i < 6; i++) {
-                        if (warpedAngle >= sectorAngles[i]) {
-                            sector = i;
-                        }
-                    }
-
-                    // Carve a jagged rift gap along the fracture seams
-                    double distToBoundary = Math.abs(warpedAngle - sectorAngles[sector]);
-                    if (distToBoundary < 0.085) {
-                        blocksToClear.add(block);
-                        continue;
-                    }
-
-                    // Add edge roughness / craters on each deformed chunk
-                    int edgeDeformY = (int) (Math.sin((x + angleJitter[sector]) * 0.15) * 2.5);
-                    Location dest = new Location(
-                            endWorld,
-                            x + shiftX[sector],
-                            Math.max(5, Math.min(240, y + shiftY[sector] + edgeDeformY)),
-                            z + shiftZ[sector]
-                    );
-
-                    blocksToMove.put(dest, block.getBlockData().clone());
-                    blocksToClear.add(block);
-                }
-            }
+        if (nearbyPlayers == null || nearbyPlayers.isEmpty()) {
+            return;
         }
 
-        // Apply in batched chunks over a few ticks so server TPS stays smooth
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            for (Block b : blocksToClear) {
-                if (b.getType() != Material.BEDROCK) {
-                    b.setType(Material.AIR, false);
-                }
+        double rad = Math.toRadians(yawDegrees);
+        double dx = -Math.sin(rad);
+        double dz = Math.cos(rad);
+
+        int maxSteps = Math.min(length, 200);
+        for (int i = 1; i <= maxSteps; i++) {
+            Location stepLoc = dragonOrigin.clone().add(dx * i, 0, dz * i);
+            if (stepLoc.distanceSquared(dragonOrigin) > DragonBossPlugin.ABILITY_RADIUS_SQ) {
+                break;
             }
-            for (Map.Entry<Location, BlockData> entry : blocksToMove.entrySet()) {
-                Block target = entry.getKey().getBlock();
-                if (target.getType() != Material.BEDROCK) {
-                    target.setBlockData(entry.getValue(), false);
-                }
+
+            Block surface = world.getHighestBlockAt(stepLoc.getBlockX(), stepLoc.getBlockZ());
+            if (surface.getType() == Material.END_STONE) {
+                carvedBlocks.add(surface.getLocation());
+                surface.setType(Material.AIR, false);
+                world.spawnParticle(Particle.SMOKE, surface.getLocation().add(0.5, 1.0, 0.5), 4, 0.2, 0.2, 0.2, 0.01);
             }
-        });
+        }
+    }
+
+    public void clearSplits() {
+        for (Location loc : carvedBlocks) {
+            if (loc.getWorld() != null && loc.getBlock().getType() == Material.AIR) {
+                loc.getBlock().setType(Material.END_STONE, false);
+            }
+        }
+        carvedBlocks.clear();
     }
 }
