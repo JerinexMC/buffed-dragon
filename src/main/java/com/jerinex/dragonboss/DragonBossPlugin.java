@@ -1,6 +1,7 @@
 package com.jerinex.dragonboss;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -68,7 +69,9 @@ public class DragonBossPlugin extends JavaPlugin {
             }
             case "sculk" -> {
                 if (sender instanceof Player p && p.getWorld().getEnvironment() == World.Environment.THE_END) {
-                    abilityEngine.triggerSculkInvasionAndWardens(p.getWorld());
+                    EnderDragon dragon = p.getWorld().getEntitiesByClass(EnderDragon.class).stream().findFirst().orElse(null);
+                    Location center = dragon != null ? dragon.getLocation() : p.getLocation();
+                    abilityEngine.triggerSculkInvasionAndWardens(p.getWorld(), center);
                     sender.sendMessage("§3Triggered Sculk Invasion & 3 Weak Wardens!");
                 }
             }
