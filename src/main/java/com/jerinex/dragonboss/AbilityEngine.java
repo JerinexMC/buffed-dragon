@@ -4,6 +4,7 @@ import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.boss.BarColor;
 import org.bukkit.entity.*;
 import org.bukkit.potion.PotionEffect;
@@ -19,11 +20,13 @@ public class AbilityEngine {
     private final Random random = new Random();
 
     private final Map<UUID, Integer> sovereignHitsRemaining = new HashMap<>();
+    private final Set<UUID> weakWardens = new HashSet<>();
     private final Set<UUID> corruptedCrystals = new HashSet<>();
     private boolean domainActive = false;
     private boolean crystalOverdriveActive = false;
     private boolean rainActive = false;
     private boolean eatingBlocks = false;
+    private boolean sculkActive = false;
     private long lastShinraTime = 0L;
 
     public AbilityEngine(DragonBossPlugin plugin) {
@@ -32,39 +35,46 @@ public class AbilityEngine {
 
     public void reset() {
         sovereignHitsRemaining.clear();
+        weakWardens.clear();
         corruptedCrystals.clear();
         domainActive = false;
         crystalOverdriveActive = false;
         rainActive = false;
         eatingBlocks = false;
+        sculkActive = false;
     }
 
     public boolean isDomainActive() { return domainActive; }
     public boolean isCrystalOverdriveActive() { return crystalOverdriveActive; }
     public boolean isUltimateSovereign(UUID id) { return sovereignHitsRemaining.containsKey(id); }
+    public boolean isWeakWarden(UUID id) { return weakWardens.contains(id); }
 
     public void spawnUltimateSovereigns(World world) {
         int hitsReq = plugin.getConfig().getInt("phase2.sovereign-hits-required", 40);
         List<Player> players = getActivePlayers(world);
 
         for (int i = 0; i < 4; i++) {
-            double angle = i * (Math.PI / 2.0) + 0.4;
-            Location loc = new Location(world, Math.cos(angle) * 24, 72, Math.sin(angle) * 24);
-            Location safeLoc = world.getHighestBlockAt(loc).getLocation().add(0.5, 1.5, 0.5);
-            if (safeLoc.getY() < 40) safeLoc.setY(68);
+            double angle = i * (Math.PI / 2.0) + 0.5;
+            double x = Math.cos(angle) * 14.0;
+            double z = Math.sin(angle) * 14.0;
+            Location spawnLoc = new Location(world, x, 78.0, z);
 
-            Enderman em = (Enderman) world.spawnEntity(safeLoc, EntityType.ENDERMAN);
+            Enderman em = (Enderman) world.spawnEntity(spawnLoc, EntityType.ENDERMAN);
+            if (!em.isValid()) continue;
+
             AttributeInstance scaleAttr = em.getAttribute(Attribute.SCALE);
             if (scaleAttr != null) {
-                scaleAttr.setBaseValue(2.0); // 2x size of normal Enderman
+                scaleAttr.setBaseValue(2.0);
             }
             AttributeInstance maxHpAttr = em.getAttribute(Attribute.MAX_HEALTH);
             if (maxHpAttr != null) {
                 maxHpAttr.setBaseValue(1024.0);
             }
             em.setHealth(1024.0);
+            em.setPersistent(true);
             em.setRemoveWhenFarAway(false);
             em.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 999999, 1, true, false));
+            em.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 999999, 0, true, false));
             em.setCustomName("§5§lVOID SOVEREIGN §8[§c" + hitsReq + " Hits§8]");
             em.setCustomNameVisible(true);
 
@@ -97,6 +107,130 @@ public class AbilityEngine {
         }
     }
 
+    // 1 minute after Phase 2 spawns: Sculkify the entire island & emerge 3 unnamed Weak Wardens (half stats except HP)
+    public void triggerSculkInvasionAndWardens(World world) {
+        sculkActive = true;
+        for (Player p : getActivePlayers(world)) {
+            p.sendTitle("§3§lTHE DEEP DARK AWAKENS", "§bSculk corrupts the island as 3 Wardens emerge!", 10, 60, 20);
+            p.playSound(p.getLocation(), Sound.ENTITY_WARDEN_EMERGE, 5.0f, 0.7f);
+            p.playSound(p.getLocation(), Sound.BLOCK_SCULK_CATALYST_BLOOM, 5.0f, 0.6f);
+        }
+
+        // Convert End Stone across the main island into Sculk blocks in progressive waves
+        new BukkitRunnable() {
+            int radiusStep = 0;
+
+            @Override
+            public void run() {
+                if (radiusStep > 110) {
+                    cancel();
+                    return;
+                }
+                int minR = radiusStep;
+                int maxR = radiusStep + 18;
+                int minRSq = minR * minR;
+                int maxRSq = maxR * maxR;
+
+                for (int x = -maxR; x <= maxR; x++) {
+                    for (int z = -maxR; z <= maxR; z++) {
+                        int dSq = x * x + z * z;
+                        if (dSq < minRSq || dSq > maxRSq) continue;
+                        for (int y = 30; y <= 105; y++) {
+                            Block b = world.getBlockAt(x, y, z);
+                            if (b.getType() == Material.END_STONE) {
+                                int roll = random.nextInt(10);
+                                if (roll == 0) {
+                                    b.setType(Material.SCULK_CATALYST, false);
+                                } else {
+                                    b.setType(Material.SCULK, false);
+                                }
+                            }
+                        }
+                    }
+                }
+                world.playSound(new Location(world, 0, 65, 0), Sound.BLOCK_SCULK_SPREAD, 4.0f, 0.8f);
+                radiusStep += 18;
+            }
+        }.runTaskTimer(plugin, 0L, 4L);
+
+        // Emerge 3 unnamed Weak Wardens from the ground with digging effects & roars
+        List<Player> targets = getActivePlayers(world);
+        for (int i = 0; i < 3; i++) {
+            double angle = (i * (Math.PI * 2.0 / 3.0)) + 0.3;
+            int wx = (int) Math.round(Math.cos(angle) * 20.0);
+            int wz = (int) Math.round(Math.sin(angle) * 20.0);
+            Block surface = world.getHighestBlockAt(wx, wz);
+            Location emergeLoc = surface.getLocation().add(0.5, 1.0, 0.5);
+            if (emergeLoc.getY() < 45) emergeLoc.setY(66.0);
+
+            final Location finalEmergeLoc = emergeLoc;
+            new BukkitRunnable() {
+                int t = 0;
+
+                @Override
+                public void run() {
+                    t += 5;
+                    world.spawnParticle(Particle.BLOCK, finalEmergeLoc, 25, 0.8, 0.4, 0.8, 0.1, Material.SCULK.createBlockData());
+                    world.spawnParticle(Particle.SCULK_SOUL, finalEmergeLoc.clone().add(0, 0.5, 0), 8, 0.5, 0.5, 0.5, 0.05);
+                    world.playSound(finalEmergeLoc, Sound.BLOCK_SCULK_BREAK, 3.0f, 0.6f);
+
+                    if (t >= 35) {
+                        cancel();
+                        Warden warden = (Warden) world.spawnEntity(finalEmergeLoc, EntityType.WARDEN);
+                        warden.setCustomName(null);
+                        warden.setCustomNameVisible(false);
+                        warden.setPersistent(true);
+                        warden.setRemoveWhenFarAway(false);
+
+                        // Half of everything except health (keep normal 500 HP)
+                        AttributeInstance dmgAttr = warden.getAttribute(Attribute.ATTACK_DAMAGE);
+                        if (dmgAttr != null) {
+                            dmgAttr.setBaseValue(dmgAttr.getBaseValue() * 0.5);
+                        }
+                        AttributeInstance speedAttr = warden.getAttribute(Attribute.MOVEMENT_SPEED);
+                        if (speedAttr != null) {
+                            speedAttr.setBaseValue(speedAttr.getBaseValue() * 0.5);
+                        }
+                        AttributeInstance kbAttr = warden.getAttribute(Attribute.ATTACK_KNOCKBACK);
+                        if (kbAttr != null) {
+                            kbAttr.setBaseValue(kbAttr.getBaseValue() * 0.5);
+                        }
+
+                        world.playSound(finalEmergeLoc, Sound.ENTITY_WARDEN_EMERGE, 5.0f, 0.85f);
+                        world.spawnParticle(Particle.SONIC_BOOM, finalEmergeLoc.clone().add(0, 1.5, 0), 2);
+
+                        if (!targets.isEmpty()) {
+                            Player target = targets.get(random.nextInt(targets.size()));
+                            warden.setAnger(target, 150);
+                            warden.setTarget(target);
+                        }
+                        weakWardens.add(warden.getUniqueId());
+                    }
+                }
+            }.runTaskTimer(plugin, i * 15L, 5L);
+        }
+    }
+
+    // Whenever a player touches corrupted Sculk blocks on the island: Wither 3s + lose 1.5 hearts (3.0 HP)/sec
+    public void applySculkGroundHazard(World world) {
+        if (!sculkActive) return;
+        for (Player p : getActivePlayers(world)) {
+            Block standingOn = p.getLocation().getBlock().getRelative(BlockFace.DOWN);
+            Block insideFeet = p.getLocation().getBlock();
+            if (isSculkHazardBlock(standingOn.getType()) || isSculkHazardBlock(insideFeet.getType())) {
+                p.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 60, 0, false, true)); // 3 seconds
+                double newHp = Math.max(0.0, p.getHealth() - 3.0); // 1.5 hearts per second
+                p.playHurtAnimation(0);
+                p.setHealth(newHp);
+                p.getWorld().spawnParticle(Particle.SCULK_SOUL, p.getLocation().add(0, 0.3, 0), 6, 0.3, 0.2, 0.3, 0.03);
+            }
+        }
+    }
+
+    private boolean isSculkHazardBlock(Material mat) {
+        return mat == Material.SCULK || mat == Material.SCULK_CATALYST || mat == Material.SCULK_VEIN;
+    }
+
     public void triggerRandomBossAbility(World world, EnderDragon dragon) {
         List<Player> targets = getActivePlayers(world);
         if (targets.isEmpty()) return;
@@ -127,7 +261,6 @@ public class AbilityEngine {
         }
     }
 
-    // Chibaku Tensei block-eating: sucks in ~200 scattered (non-square) blocks around the arena every 1-2 mins
     public void castScatteredBlockEat(World world, EnderDragon dragon) {
         if (eatingBlocks || dragon.isDead() || !dragon.isValid()) return;
         eatingBlocks = true;
@@ -138,7 +271,6 @@ public class AbilityEngine {
             p.sendTitle("§5§lCHIBAKU DEVOUR", "§dThe Dragon tears up 200 scattered blocks!", 8, 45, 12);
         }
 
-        // Collect up to 200 scattered non-bedrock, non-sphere blocks using randomized spherical/polar offsets (never a grid/square)
         List<Block> candidates = new ArrayList<>();
         int attempts = 0;
         while (candidates.size() < 200 && attempts < 1800) {
@@ -161,7 +293,6 @@ public class AbilityEngine {
             }
         }
 
-        // Remove blocks and launch animated chunks flying into the dragon over 2.5 seconds
         new BukkitRunnable() {
             int index = 0;
 
@@ -200,7 +331,6 @@ public class AbilityEngine {
         }.runTaskTimer(plugin, 0L, 2L);
     }
 
-    // Continuous 1-MINUTE (1200 ticks = 60s) rain of Dragon Fireballs + regular Fireballs
     public void startOneMinuteFireballRain(World world, EnderDragon dragon) {
         if (rainActive) return;
         rainActive = true;
@@ -254,7 +384,7 @@ public class AbilityEngine {
                             fb.setDirection(dir);
                             fb.setVelocity(vel);
                         });
-                        world.spawnParticle(Particle.DRAGON_BREATH, dBall.getLocation(), 6, 0.2, 0.2, 0.2, 0.02);
+                        world.spawnParticle(Particle.DRAGON_BREATH, dBall.getLocation(), 6, 0.2, 0.2, 0.2, 0.02, 1.0f);
                     } else {
                         Fireball fBall = world.spawn(spawnLoc, Fireball.class, fb -> {
                             fb.setShooter(dragon);
@@ -283,7 +413,7 @@ public class AbilityEngine {
             spot = world.getHighestBlockAt(spot).getLocation().add(0.5, 1.0, 0.5);
 
             AreaEffectCloud cloud = (AreaEffectCloud) world.spawnEntity(spot, EntityType.AREA_EFFECT_CLOUD);
-            cloud.setParticle(Particle.DRAGON_BREATH);
+            cloud.setParticle(Particle.DRAGON_BREATH, 1.0f);
             cloud.setRadius(4.5f);
             cloud.setDuration(180);
             cloud.setSource(dragon);
@@ -354,7 +484,6 @@ public class AbilityEngine {
         }
     }
 
-    // Almighty Push: anything within 100 blocks gets pushed away; if within 20 blocks, blasted 100 blocks away
     public void checkAlmightyPush(World world, EnderDragon dragon) {
         if (System.currentTimeMillis() - lastShinraTime < 12000L) return;
         Location center = dragon.getLocation();
@@ -370,7 +499,11 @@ public class AbilityEngine {
             world.spawnParticle(Particle.CLOUD, center, 150, 10, 3, 10, 0.5);
 
             for (Entity ent : world.getEntities()) {
-                if (ent.getUniqueId().equals(dragon.getUniqueId()) || isUltimateSovereign(ent.getUniqueId())) continue;
+                if (ent.getUniqueId().equals(dragon.getUniqueId())
+                        || isUltimateSovereign(ent.getUniqueId())
+                        || isWeakWarden(ent.getUniqueId())) {
+                    continue;
+                }
                 double distSq = ent.getLocation().distanceSquared(center);
                 if (distSq <= 100 * 100) {
                     Vector push = ent.getLocation().toVector().subtract(center.toVector()).setY(0);
