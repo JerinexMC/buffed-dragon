@@ -12,6 +12,8 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
+import java.util.Comparator;
+import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 
@@ -28,9 +30,10 @@ public class BossManager {
     private boolean spawnedFiftyEndermen = false;
     private long nextHalfHpAbilityTime = 0L;
     private long nextMusicLoopTime = 0L;
+    private long nextBlockEatTime = 0L;
     private int abilityTickCounter = 0;
     private double orbitAngle = 0.0;
-    private UUID activeDragonId;
+    private UUID finalDragonId;
 
     public BossManager(DragonBossPlugin plugin, SphereArena sphereArena, AbilityEngine abilityEngine) {
         this.plugin = plugin;
@@ -49,9 +52,7 @@ public class BossManager {
                         .orElse(null);
                 if (endWorld == null) return;
 
-                EnderDragon dragon = endWorld.getEntitiesByClass(EnderDragon.class).stream()
-                        .findFirst()
-                        .orElse(null);
+                EnderDragon dragon = findTrackedDragon(endWorld);
 
                 if (dragon == null && !inRitual) {
                     bossBar.removeAll();
@@ -69,7 +70,7 @@ public class BossManager {
                 }
 
                 if (inRitual || dragon == null) return;
-                activeDragonId = dragon.getUniqueId();
+                finalDragonId = dragon.getUniqueId();
 
                 handleMusicLoop(endWorld);
 
@@ -95,7 +96,6 @@ public class BossManager {
                         spawnEndermanLegion(endWorld, dragon.getLocation());
                     }
                 } else {
-                    // Enforce infinite Strength IV and active flight path so the final dragon is always aggressive
                     dragon.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 999999, 3, true, false));
                     drivePhase2Flight(endWorld, dragon);
 
@@ -104,17 +104,39 @@ public class BossManager {
                         bossBar.setColor(BarColor.RED);
                     }
 
+                    // Every 1-2 minutes (60-120s), dragon sucks in ~200 scattered blocks (non-square)
+                    if (System.currentTimeMillis() >= nextBlockEatTime) {
+                        nextBlockEatTime = System.currentTimeMillis() + ((60 + random.nextInt(61)) * 1000L);
+                        abilityEngine.castScatteredBlockEat(endWorld, dragon);
+                    }
+
                     abilityTickCounter += 10;
-                    int interval = plugin.getConfig().getInt("phase2.ability-interval-ticks", 90);
+                    int interval = plugin.getConfig().getInt("phase2.ability-interval-ticks", 80);
                     if (abilityTickCounter >= interval) {
                         abilityTickCounter = 0;
                         abilityEngine.triggerRandomBossAbility(endWorld, dragon);
                     }
 
-                    abilityEngine.checkFountainCrowding(endWorld, dragon);
+                    abilityEngine.checkAlmightyPush(endWorld, dragon);
                 }
             }
         }.runTaskTimer(plugin, 20L, 10L);
+    }
+
+    private EnderDragon findTrackedDragon(World world) {
+        List<EnderDragon> dragons = world.getEntitiesByClass(EnderDragon.class).stream()
+                .filter(d -> d.isValid() && !d.isDead())
+                .toList();
+        if (dragons.isEmpty()) return null;
+
+        if (isPhase2 && finalDragonId != null) {
+            for (EnderDragon d : dragons) {
+                if (d.getUniqueId().equals(finalDragonId)) {
+                    return d;
+                }
+            }
+        }
+        return dragons.get(0);
     }
 
     private void drivePhase2Flight(World world, EnderDragon dragon) {
@@ -171,6 +193,11 @@ public class BossManager {
         for (Player p : world.getPlayers()) {
             p.sendTitle("§4§lTHE LEGION AWAKENS", "§c50 Void Endermen have been summoned!", 10, 60, 20);
         }
+
+        List<Player> players = world.getPlayers().stream()
+                .filter(p -> p.getGameMode() != GameMode.SPECTATOR)
+                .toList();
+
         for (int i = 0; i < count; i++) {
             double angle = random.nextDouble() * Math.PI * 2;
             double dist = 8 + random.nextDouble() * 35;
@@ -185,6 +212,13 @@ public class BossManager {
             em.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 6000, 1));
             em.setCustomName("§5Void Enforcer");
             em.setCustomNameVisible(false);
+
+            if (!players.isEmpty()) {
+                Player nearest = players.stream()
+                        .min(Comparator.comparingDouble(p -> p.getLocation().distanceSquared(spawnLoc)))
+                        .orElse(players.get(0));
+                em.setTarget(nearest);
+            }
         }
     }
 
@@ -239,7 +273,6 @@ public class BossManager {
                     world.playSound(ritualCenter, Sound.ENTITY_WARDEN_ROAR, 5.0f, 0.5f);
                 }
 
-                // T=40 ticks (2s): Spawn massive unbreakable Black Concrete Sphere (~130 blocks across)
                 if (tick == 40) {
                     sphereArena.spawnBlackConcreteSphere(world, ritualCenter);
                     for (Player p : world.getPlayers()) {
@@ -249,7 +282,6 @@ public class BossManager {
                     }
                 }
 
-                // T=130 ticks (6.5s): Knockback within 50 blocks + Levitation 25s + Slow Falling 45s + Revive!
                 if (tick >= 130) {
                     cancel();
                     completeAwakening(world, ritualCenter);
@@ -296,11 +328,12 @@ public class BossManager {
 
         isPhase2 = true;
         inRitual = false;
+        finalDragonId = awakened.getUniqueId();
         nextMusicLoopTime = 0L;
+        nextBlockEatTime = System.currentTimeMillis() + 65000L;
         handleMusicLoop(world);
 
         abilityEngine.spawnUltimateSovereigns(world);
-        // Kick off an immediate fireball rain opener + ability cycle
         abilityEngine.startOneMinuteFireballRain(world, awakened);
     }
 
@@ -319,8 +352,9 @@ public class BossManager {
         spawnedFiftyEndermen = false;
         nextHalfHpAbilityTime = 0L;
         nextMusicLoopTime = 0L;
+        nextBlockEatTime = 0L;
         abilityTickCounter = 0;
-        activeDragonId = null;
+        finalDragonId = null;
         abilityEngine.reset();
     }
 
