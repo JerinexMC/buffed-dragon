@@ -13,7 +13,7 @@ public final class DragonBossPlugin extends JavaPlugin {
     public static final double ABILITY_RADIUS = 200.0;
     public static final double ABILITY_RADIUS_SQ = ABILITY_RADIUS * ABILITY_RADIUS;
 
-    public static final double HEAL_THRESHOLD_RATIO = 0.10; // 10% HP
+    public static final double HEAL_THRESHOLD_RATIO = 0.12; // Triggers at 12% HP
 
     private BossManager bossManager;
     private AbilityEngine abilityEngine;
@@ -29,9 +29,8 @@ public final class DragonBossPlugin extends JavaPlugin {
         this.bossManager = new BossManager(this, islandSplitter, sphereArena);
         this.abilityEngine = new AbilityEngine(this, bossManager);
 
-        Bukkit.getPluginManager().registerEvents(new BossListener(this, bossManager, abilityEngine), this);
+        Bukkit.getPluginManager().registerEvents(new BossListener(this, bossManager, abilityEngine, sphereArena), this);
 
-        // Main boss & ability tick every 10 ticks (0.5s)
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (World world : Bukkit.getWorlds()) {
                 for (EnderDragon dragon : world.getEntitiesByClass(EnderDragon.class)) {
@@ -41,7 +40,7 @@ public final class DragonBossPlugin extends JavaPlugin {
                     }
                 }
             }
-        }, 20L, 10L);
+        }, 20L, 5L);
     }
 
     @Override
