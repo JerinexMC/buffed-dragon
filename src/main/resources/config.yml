@@ -3,9 +3,11 @@ boss:
   heal-threshold-ratio: 0.10
 
 abilities:
-  cooldown-ms: 2500
+  cooldown-ms: 2400
+  weak-warden-health: 45.0
+  weak-warden-damage: 5.0
 
 arena:
-  island-split-enabled: false
-  sphere-enabled: false
-  sphere-radius: 65
+  island-split-enabled: true
+  sphere-enabled: true
+  sphere-radius: 36
