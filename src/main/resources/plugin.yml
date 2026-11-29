@@ -6,5 +6,5 @@ authors: [Jerinex]
 commands:
   dragonboss:
     description: Admin controls for the Dragon Boss
-    usage: /dragonboss <reset|phase2|spawn|music>
+    usage: /dragonboss <reset|phase2|rain|sculk>
     permission: dragonboss.admin
