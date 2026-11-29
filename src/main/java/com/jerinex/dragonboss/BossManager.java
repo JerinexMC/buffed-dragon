@@ -109,20 +109,17 @@ public class BossManager {
                         bossBar.setColor(BarColor.RED);
                     }
 
-                    // 1 minute (60s) after Phase 2 spawns: Sculkify the entire End island & emerge 3 Weak Wardens
                     if (!sculkInvasionTriggered && System.currentTimeMillis() - phase2StartTime >= 60000L) {
                         sculkInvasionTriggered = true;
-                        abilityEngine.triggerSculkInvasionAndWardens(endWorld);
+                        abilityEngine.triggerSculkInvasionAndWardens(endWorld, dragon.getLocation());
                     }
 
-                    // Every 1 second (20 ticks), check players touching corrupted Sculk blocks (Wither 3s + 1.5 hearts/sec)
                     sculkDamageTickCounter += 10;
                     if (sculkDamageTickCounter >= 20) {
                         sculkDamageTickCounter = 0;
-                        abilityEngine.applySculkGroundHazard(endWorld);
+                        abilityEngine.applySculkGroundHazard(endWorld, dragon.getLocation());
                     }
 
-                    // Every 1-2 minutes (60-120s), dragon sucks in ~200 scattered blocks
                     if (System.currentTimeMillis() >= nextBlockEatTime) {
                         nextBlockEatTime = System.currentTimeMillis() + ((60 + random.nextInt(61)) * 1000L);
                         abilityEngine.castScatteredBlockEat(endWorld, dragon);
@@ -201,7 +198,7 @@ public class BossManager {
             if (p.getGameMode() != GameMode.SPECTATOR) {
                 p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 200, 1, false, true));
                 p.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 1200, 2, false, true));
-                p.sendTitle("§5§lGRAVITY INVERTED", "§7The Dragon's venom floods the air...", 10, 50, 15);
+                p.sendMessage("§5§l[DRAGON CURSE] §7Gravity inverts and venom floods the air!");
             }
         }
         dragon.removePotionEffect(PotionEffectType.LEVITATION);
@@ -212,7 +209,7 @@ public class BossManager {
         int count = plugin.getConfig().getInt("phase1.enderman-army-count", 50);
         world.playSound(center, Sound.ENTITY_WITHER_SPAWN, 5.0f, 0.5f);
         for (Player p : world.getPlayers()) {
-            p.sendTitle("§4§lTHE LEGION AWAKENS", "§c50 Void Endermen have been summoned!", 10, 60, 20);
+            p.sendMessage("§4§l[THE LEGION AWAKENS] §c50 Void Endermen have been summoned!");
         }
 
         List<Player> players = world.getPlayers().stream()
@@ -250,7 +247,10 @@ public class BossManager {
         World world = dyingDragon.getWorld();
         Location ritualCenter = new Location(world, 0.5, 75.0, 0.5);
 
-        dyingDragon.remove();
+        for (EnderDragon existing : world.getEntitiesByClass(EnderDragon.class)) {
+            existing.remove();
+        }
+
         bossBar.setTitle("§4§l§k|||§r §5§lTHE RITUAL HAS BEGUN §4§l§k|||");
         bossBar.setColor(BarColor.PURPLE);
         bossBar.setProgress(0.0);
@@ -262,7 +262,7 @@ public class BossManager {
             p.playSound(p.getLocation(), deathRoarSound, SoundCategory.MASTER, 2.0f, 1.0f);
             p.playSound(p.getLocation(), Sound.ENTITY_WARDEN_SONIC_BOOM, 3.0f, 0.5f);
             p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 4.0f, 0.4f);
-            p.sendTitle("§4§lIT IS NOT OVER...", "§5Something darker answers the dragon's death...", 10, 70, 20);
+            p.sendMessage("§4§l[RITUAL] §5It is not over... something darker answers the dragon's death.");
         }
 
         new BukkitRunnable() {
@@ -299,7 +299,7 @@ public class BossManager {
                     for (Player p : world.getPlayers()) {
                         p.playSound(p.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 4.0f, 0.4f);
                         p.playSound(p.getLocation(), Sound.BLOCK_END_PORTAL_SPAWN, 3.0f, 0.5f);
-                        p.sendTitle("§8§lVOID SPHERE SEALED", "§7An unbreakable black cage encloses the arena!", 5, 45, 10);
+                        p.sendMessage("§8§l[VOID SPHERE] §7An unbreakable Black Concrete sphere seals the arena!");
                     }
                 }
 
@@ -330,7 +330,7 @@ public class BossManager {
                 p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 25 * 20, 0, false, true));
                 p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 45 * 20, 0, false, true));
             }
-            p.sendTitle("§4§lABYSSAL DRAGON AWAKENED", "§cSurvive the Cataclysm!", 10, 60, 20);
+            p.sendMessage("§4§l[PHASE 2] §cThe Abyssal World-Ender Dragon has awakened!");
         }
 
         EnderDragon awakened = (EnderDragon) world.spawnEntity(center.clone().add(0, 12, 0), EntityType.ENDER_DRAGON);
@@ -358,7 +358,7 @@ public class BossManager {
         nextBlockEatTime = System.currentTimeMillis() + 65000L;
         handleMusicLoop(world);
 
-        abilityEngine.spawnUltimateSovereigns(world);
+        abilityEngine.spawnUltimateSovereigns(world, awakened.getLocation());
         abilityEngine.startOneMinuteFireballRain(world, awakened);
     }
 
@@ -366,7 +366,7 @@ public class BossManager {
         bossBar.removeAll();
         sphereArena.clearSphere(world);
         for (Player p : world.getPlayers()) {
-            p.sendTitle("§6§lTHE ABYSSAL DRAGON FALLS", "§aThe Void Sphere shatters and peace returns!", 10, 80, 20);
+            p.sendMessage("§6§l[VICTORY] §aThe Abyssal Dragon falls and the Void Sphere shatters!");
         }
         resetState();
     }
