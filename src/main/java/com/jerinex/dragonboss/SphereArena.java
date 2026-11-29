@@ -1,6 +1,5 @@
 package com.jerinex.dragonboss;
 
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -16,7 +15,7 @@ public class SphereArena {
     private final DragonBossPlugin plugin;
     private final Set<Location> sphereBlocks = new HashSet<>();
     private Location sphereCenter;
-    private int radius = 65; // ~130 blocks diameter
+    private int radius = 65;
 
     public SphereArena(DragonBossPlugin plugin) {
         this.plugin = plugin;
@@ -46,7 +45,6 @@ public class SphereArena {
         int rSq = radius * radius;
         int innerSq = (radius - 2) * (radius - 2);
 
-        // Build hollow shell in layers so TPS stays steady
         new BukkitRunnable() {
             int yOffset = -radius;
 
