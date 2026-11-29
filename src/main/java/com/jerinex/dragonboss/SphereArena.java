@@ -2,89 +2,68 @@ package com.jerinex.dragonboss;
 
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.World;
-import org.bukkit.block.Block;
-import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.entity.Player;
 
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.Set;
 
-public class SphereArena {
+public final class SphereArena {
 
     private final DragonBossPlugin plugin;
-    private final Set<Location> sphereBlocks = new HashSet<>();
-    private Location sphereCenter;
-    private int radius = 65;
+    private final Set<Location> barrierBlocks = new HashSet<>();
+    private Location center;
 
     public SphereArena(DragonBossPlugin plugin) {
         this.plugin = plugin;
     }
 
-    public Location getSphereCenter() {
-        return sphereCenter;
-    }
-
-    public int getRadius() {
-        return radius;
-    }
-
-    public boolean isSphereBlock(Block block) {
-        if (block == null || sphereBlocks.isEmpty()) return false;
-        return sphereBlocks.contains(block.getLocation());
-    }
-
-    public void spawnBlackConcreteSphere(World world, Location center) {
-        this.sphereCenter = center.clone();
-        this.radius = plugin.getConfig().getInt("phase2.sphere-radius", 65);
-        sphereBlocks.clear();
-
-        int cx = center.getBlockX();
-        int cy = center.getBlockY();
-        int cz = center.getBlockZ();
-        int rSq = radius * radius;
-        int innerSq = (radius - 2) * (radius - 2);
-
-        new BukkitRunnable() {
-            int yOffset = -radius;
-
-            @Override
-            public void run() {
-                if (yOffset > radius) {
-                    cancel();
-                    return;
-                }
-                int y = Math.max(world.getMinHeight() + 1, Math.min(world.getMaxHeight() - 2, cy + yOffset));
-                int ySq = yOffset * yOffset;
-
-                for (int xOffset = -radius; xOffset <= radius; xOffset++) {
-                    for (int zOffset = -radius; zOffset <= radius; zOffset++) {
-                        int distSq = xOffset * xOffset + ySq + zOffset * zOffset;
-                        if (distSq <= rSq && distSq >= innerSq) {
-                            Block b = world.getBlockAt(cx + xOffset, y, cz + zOffset);
-                            if (b.getType() != Material.BEDROCK && b.getType() != Material.BLACK_CONCRETE) {
-                                b.setType(Material.BLACK_CONCRETE, false);
-                                sphereBlocks.add(b.getLocation());
-                            }
-                        }
-                    }
-                }
-                yOffset += 2;
-            }
-        }.runTaskTimer(plugin, 0L, 1L);
-    }
-
-    public void clearSphere(World world) {
-        if (sphereBlocks.isEmpty() || world == null) return;
-        Iterator<Location> it = sphereBlocks.iterator();
-        while (it.hasNext()) {
-            Location loc = it.next();
-            Block b = loc.getBlock();
-            if (b.getType() == Material.BLACK_CONCRETE) {
-                b.setType(Material.AIR, false);
-            }
-            it.remove();
+    public void ensureInitialized(Location dragonLocation) {
+        if (this.center == null && plugin.getConfig().getBoolean("arena.sphere-enabled", false)) {
+            this.center = dragonLocation.clone();
+            buildWireframeRing(center, Math.min(plugin.getConfig().getInt("arena.sphere-radius", 65), 200));
         }
-        sphereCenter = null;
+    }
+
+    public void buildWireframeRing(Location origin, int radius) {
+        World world = origin.getWorld();
+        if (world == null) {
+            return;
+        }
+
+        int clampedRadius = Math.min(radius, 200);
+        int points = 72;
+        for (int i = 0; i < points; i++) {
+            double angle = (2.0 * Math.PI * i) / points;
+            int x = origin.getBlockX() + (int) Math.round(Math.cos(angle) * clampedRadius);
+            int z = origin.getBlockZ() + (int) Math.round(Math.sin(angle) * clampedRadius);
+            int y = origin.getBlockY();
+
+            Location point = new Location(world, x, y, z);
+            if (point.distanceSquared(origin) <= DragonBossPlugin.ABILITY_RADIUS_SQ
+                    && point.getBlock().getType() == Material.AIR) {
+                point.getBlock().setType(Material.TINTED_GLASS, false);
+                barrierBlocks.add(point);
+                world.spawnParticle(Particle.PORTAL, point.clone().add(0.5, 0.5, 0.5), 3, 0.1, 0.1, 0.1, 0.01);
+            }
+        }
+    }
+
+    public boolean isOutsideArena(Player player) {
+        if (center == null || player.getWorld() == null || !player.getWorld().equals(center.getWorld())) {
+            return false;
+        }
+        return player.getLocation().distanceSquared(center) > DragonBossPlugin.ABILITY_RADIUS_SQ;
+    }
+
+    public void clearArena() {
+        for (Location loc : barrierBlocks) {
+            if (loc.getWorld() != null && loc.getBlock().getType() == Material.TINTED_GLASS) {
+                loc.getBlock().setType(Material.AIR, false);
+            }
+        }
+        barrierBlocks.clear();
+        center = null;
     }
 }
