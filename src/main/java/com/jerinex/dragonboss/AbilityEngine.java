@@ -38,8 +38,11 @@ public final class AbilityEngine {
 
     private final Map<UUID, Long> cooldowns = new HashMap<>();
     private final Map<UUID, Long> counterCooldowns = new HashMap<>();
+    private final Map<UUID, Long> wardenCooldowns = new HashMap<>();
+    private final Map<UUID, Long> levitationCooldowns = new HashMap<>();
     private final Map<UUID, Integer> lastAbilityByDragon = new HashMap<>();
     private final Map<UUID, Boolean> gravityModeToggle = new HashMap<>();
+    private final Set<UUID> activeApocalypseRain = new HashSet<>();
     private final Set<UUID> spawnedWeakWardens = new HashSet<>();
     private final Map<Location, Material> sculkedBlocks = new HashMap<>();
 
@@ -60,13 +63,19 @@ public final class AbilityEngine {
         boolean unleashed = bossManager.isUnleashed(dragon.getUniqueId());
         double hpRatio = dragon.getHealth() / Math.max(1.0, bossManager.getMaxHealth(dragon));
 
+        // Final Desperation Ultimate: When dragon is <= 10% HP (after its heal was already used),
+        // continuously rain Dragon Fireballs + deal 0.5 damage/sec until the dragon dies.
+        double apocalypseRatio = plugin.getConfig().getDouble("boss.apocalypse-rain-threshold-ratio", DragonBossPlugin.APOCALYPSE_RAIN_RATIO);
+        if (unleashed && hpRatio <= apocalypseRatio) {
+            ensureApocalypseFireballRain(dragon);
+        }
+
         long now = System.currentTimeMillis();
         long nextAllowed = cooldowns.getOrDefault(dragon.getUniqueId(), 0L);
 
-        // Slower pacing early on so it doesn't spoil everything; fast relentless pacing after low-HP heal
         long cooldownMs;
         if (unleashed) {
-            cooldownMs = plugin.getConfig().getLong("abilities.unleashed-cooldown-ms", 1650L);
+            cooldownMs = plugin.getConfig().getLong("abilities.unleashed-cooldown-ms", 1750L);
         } else if (hpRatio <= 0.65) {
             cooldownMs = plugin.getConfig().getLong("abilities.mid-cooldown-ms", 2600L);
         } else {
@@ -79,10 +88,6 @@ public final class AbilityEngine {
 
         cooldowns.put(dragon.getUniqueId(), now + cooldownMs);
 
-        // Progressive unlock pool:
-        // >65% HP: 0..1 (Fireball Rain, Gravity Manipulation)
-        // <=65% HP: 0..3 (+ Void Beam, Shinra Push)
-        // Unleashed (after low-HP roar heal): 0..9 (ALL 10 abilities unlocked)
         int maxUnlockedPool;
         if (unleashed) {
             maxUnlockedPool = 10;
@@ -92,13 +97,13 @@ public final class AbilityEngine {
             maxUnlockedPool = 2;
         }
 
-        int abilityId = pickNextDistinctAbility(dragon.getUniqueId(), maxUnlockedPool);
+        int abilityId = pickNextDistinctAbility(dragon, maxUnlockedPool, now);
         switch (abilityId) {
             case 0 -> castDragonFireballRain(dragon, targets);
-            case 1 -> manipulateGravity(dragon, targets);
+            case 1 -> manipulateGravity(dragon, targets, now);
             case 2 -> fireVoidBeam(dragon, targets);
             case 3 -> unleashShinraPush(dragon, targets);
-            case 4 -> summonWeakWardens(dragon, targets);
+            case 4 -> summonWeakWardens(dragon, targets, now);
             case 5 -> corruptGroundWithSculk(dragon, targets);
             case 6 -> blinkAndSlam(dragon, targets);
             case 7 -> castMeteorStarfall(dragon, targets);
@@ -107,17 +112,124 @@ public final class AbilityEngine {
         }
     }
 
-    private int pickNextDistinctAbility(UUID dragonId, int poolSize) {
+    private int pickNextDistinctAbility(EnderDragon dragon, int poolSize, long now) {
+        UUID dragonId = dragon.getUniqueId();
         if (poolSize <= 1) {
             return 0;
         }
+
+        long wardenCd = plugin.getConfig().getLong("abilities.weak-warden-cooldown-ms", 14000L);
+        long levitationCd = plugin.getConfig().getLong("abilities.levitation-cooldown-ms", 13000L);
+
+        List<Integer> candidates = new ArrayList<>();
         int last = lastAbilityByDragon.getOrDefault(dragonId, -1);
-        int chosen = ThreadLocalRandom.current().nextInt(poolSize);
-        if (chosen == last) {
-            chosen = (chosen + 1) % poolSize;
+
+        for (int i = 0; i < poolSize; i++) {
+            if (i == last) {
+                continue;
+            }
+            // Gate Weak Wardens (4) and Levitation (1 when zeroG is next) behind dedicated longer cooldowns
+            if (i == 4 && now < wardenCooldowns.getOrDefault(dragonId, 0L)) {
+                continue;
+            }
+            if (i == 1 && !gravityModeToggle.getOrDefault(dragonId, false)
+                    && now < levitationCooldowns.getOrDefault(dragonId, 0L)) {
+                continue;
+            }
+            candidates.add(i);
         }
+
+        if (candidates.isEmpty()) {
+            candidates.add(0);
+        }
+
+        int chosen = candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
         lastAbilityByDragon.put(dragonId, chosen);
+
+        if (chosen == 4) {
+            wardenCooldowns.put(dragonId, now + wardenCd);
+        }
+        if (chosen == 1 && !gravityModeToggle.getOrDefault(dragonId, false)) {
+            levitationCooldowns.put(dragonId, now + levitationCd);
+        }
         return chosen;
+    }
+
+    /**
+     * Continuous Apocalypse Fireball Rain when dragon is <= 10% HP until death.
+     * Rains DragonFireballs continuously and deals 0.5 damage per second to players within 200 blocks.
+     */
+    private void ensureApocalypseFireballRain(EnderDragon dragon) {
+        UUID id = dragon.getUniqueId();
+        if (!activeApocalypseRain.add(id)) {
+            return;
+        }
+
+        Location origin = dragon.getLocation();
+        if (origin.getWorld() != null) {
+            origin.getWorld().playSound(origin, Sound.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.HOSTILE, 40.0f, 0.55f);
+            origin.getWorld().playSound(origin, Sound.ENTITY_WITHER_SPAWN, SoundCategory.HOSTILE, 30.0f, 0.6f);
+        }
+
+        // 1. Continuous fireball rain every 6 ticks until dragon dies
+        new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!dragon.isValid() || dragon.isDead()) {
+                    activeApocalypseRain.remove(id);
+                    cancel();
+                    return;
+                }
+
+                World world = dragon.getWorld();
+                Location currentOrigin = dragon.getLocation();
+                List<Player> targets = getPlayersWithin200Blocks(world, currentOrigin);
+
+                for (Player target : targets) {
+                    double offsetX = ThreadLocalRandom.current().nextDouble(-6.0, 6.0);
+                    double offsetZ = ThreadLocalRandom.current().nextDouble(-6.0, 6.0);
+                    Location spawnLoc = target.getLocation().clone().add(offsetX, 18.0, offsetZ);
+
+                    if (!isWithin200Blocks(currentOrigin, spawnLoc)) {
+                        spawnLoc = target.getLocation().clone().add(0, 11.0, 0);
+                    }
+
+                    Vector fastDown = new Vector(
+                            ThreadLocalRandom.current().nextDouble(-0.2, 0.2),
+                            -2.75,
+                            ThreadLocalRandom.current().nextDouble(-0.2, 0.2)
+                    );
+
+                    DragonFireball fb = world.spawn(spawnLoc, DragonFireball.class, fireball -> {
+                        fireball.setShooter(dragon);
+                        fireball.setDirection(fastDown);
+                        fireball.setVelocity(fastDown);
+                    });
+
+                    trackFireballTouch(dragon, fb);
+                    world.spawnParticle(Particle.DRAGON_BREATH, fb.getLocation(), 8, 0.25, 0.25, 0.25, 0.03);
+                }
+            }
+        }.runTaskTimer(plugin, 0L, 6L);
+
+        // 2. Continuous 0.5 damage per second (every 20 ticks) until dragon dies
+        new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!dragon.isValid() || dragon.isDead()) {
+                    activeApocalypseRain.remove(id);
+                    cancel();
+                    return;
+                }
+
+                World world = dragon.getWorld();
+                Location currentOrigin = dragon.getLocation();
+                for (Player target : getPlayersWithin200Blocks(world, currentOrigin)) {
+                    target.damage(0.5, dragon);
+                    world.spawnParticle(Particle.DRAGON_BREATH, target.getLocation().add(0, 1.0, 0), 8, 0.4, 0.5, 0.4, 0.02);
+                }
+            }
+        }.runTaskTimer(plugin, 20L, 20L);
     }
 
     public void onDragonStruckByPlayer(EnderDragon dragon, Player attacker, double damageDealt) {
@@ -131,7 +243,6 @@ public final class AbilityEngine {
             return;
         }
 
-        // Anti-Mace / Anti-Elytra aerial dive counter
         if (attacker.isGliding() || attacker.getLocation().getY() - dragon.getLocation().getY() > 7.5) {
             counterCooldowns.put(dragon.getUniqueId(), now + 1000L);
             attacker.setGliding(false);
@@ -143,7 +254,6 @@ public final class AbilityEngine {
             return;
         }
 
-        // Punish heavy burst hits (Spears / Maces / Crit chains)
         if (damageDealt >= 14.0) {
             counterCooldowns.put(dragon.getUniqueId(), now + 1100L);
             Vector away = attacker.getLocation().toVector().subtract(dragon.getLocation().toVector());
@@ -160,10 +270,6 @@ public final class AbilityEngine {
         }
     }
 
-    /**
-     * 0. Fast Dragon Fireball Rain:
-     * High-speed fireballs raining down. Touching a player deals 1.0 damage (0.5 heart) + Wither for 15 seconds.
-     */
     private void castDragonFireballRain(EnderDragon dragon, List<Player> targets) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
@@ -212,7 +318,6 @@ public final class AbilityEngine {
                             fb.setVelocity(fastDown);
                         });
 
-                        // Track touch proximity in case a player brushes past the fireball hitbox
                         trackFireballTouch(dragon, fireball);
 
                         world.spawnParticle(Particle.DRAGON_BREATH, fireball.getLocation(), 12, 0.25, 0.25, 0.25, 0.03);
@@ -235,7 +340,6 @@ public final class AbilityEngine {
                     return;
                 }
 
-                // Keep downward speed fast
                 Vector vel = fireball.getVelocity();
                 if (vel.getY() > -2.2) {
                     fireball.setVelocity(new Vector(vel.getX(), -2.65, vel.getZ()));
@@ -271,12 +375,7 @@ public final class AbilityEngine {
         }.runTaskTimer(plugin, 1L, 1L);
     }
 
-    /**
-     * 1. Gravity Manipulation:
-     * Levitation mode applies Levitation + Poison for 10s + loses 0.5 heart (1.0 HP) per second for 10s.
-     * Slam mode crashes players downward.
-     */
-    private void manipulateGravity(EnderDragon dragon, List<Player> targets) {
+    private void manipulateGravity(EnderDragon dragon, List<Player> targets, long now) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
         if (world == null) {
@@ -295,7 +394,7 @@ public final class AbilityEngine {
 
             if (zeroG) {
                 target.setGliding(false);
-                target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 60, 1, false, true, true));
+                target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 55, 1, false, true, true));
                 target.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 200, 0, false, true, true));
                 startLevitationVenomBleed(dragon, target);
 
@@ -329,16 +428,13 @@ public final class AbilityEngine {
                     return;
                 }
                 seconds++;
-                double nextHealth = Math.max(0.0, target.getHealth() - 1.0); // 0.5 heart per second
+                double nextHealth = Math.max(0.0, target.getHealth() - 1.0);
                 target.setHealth(nextHealth);
                 target.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, target.getLocation().add(0, 1.2, 0), 6, 0.35, 0.4, 0.35, 0.01);
             }
         }.runTaskTimer(plugin, 20L, 20L);
     }
 
-    /**
-     * 2. Void Beam
-     */
     private void fireVoidBeam(EnderDragon dragon, List<Player> targets) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
@@ -396,9 +492,6 @@ public final class AbilityEngine {
         }.runTaskTimer(plugin, 3L, 2L);
     }
 
-    /**
-     * 3. Shinra Push
-     */
     private void unleashShinraPush(EnderDragon dragon, List<Player> targets) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
@@ -428,10 +521,7 @@ public final class AbilityEngine {
         }
     }
 
-    /**
-     * 4. Weak Wardens (Unlocked after heal roar)
-     */
-    private void summonWeakWardens(EnderDragon dragon, List<Player> targets) {
+    private void summonWeakWardens(EnderDragon dragon, List<Player> targets, long now) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
         if (world == null) {
@@ -442,11 +532,11 @@ public final class AbilityEngine {
         double wardenDamage = plugin.getConfig().getDouble("abilities.weak-warden-damage", 7.0);
 
         world.playSound(origin, Sound.ENTITY_WARDEN_ROAR, SoundCategory.HOSTILE, 25.0f, 0.7f);
-        world.spawnParticle(Particle.SCULK_SOUL, origin, 80, 3.5, 2.5, 3.5, 0.06);
+        world.spawnParticle(Particle.SCULK_SOUL, origin, 60, 3.0, 2.0, 3.0, 0.06);
 
         List<Player> shuffled = new ArrayList<>(targets);
         Collections.shuffle(shuffled);
-        int maxWardens = Math.min(4, shuffled.size());
+        int maxWardens = Math.min(2, shuffled.size());
 
         for (int i = 0; i < maxWardens; i++) {
             Player target = shuffled.get(i);
@@ -485,9 +575,6 @@ public final class AbilityEngine {
         }
     }
 
-    /**
-     * 5. Sculk Ground (Unlocked after heal roar)
-     */
     private void corruptGroundWithSculk(EnderDragon dragon, List<Player> targets) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
@@ -533,9 +620,6 @@ public final class AbilityEngine {
         }
     }
 
-    /**
-     * 6. Blink & Slam (Unlocked after heal roar)
-     */
     private void blinkAndSlam(EnderDragon dragon, List<Player> targets) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
@@ -580,10 +664,6 @@ public final class AbilityEngine {
         }
     }
 
-    /**
-     * 7. Meteor Starfall (Unlocked after heal roar):
-     * Marks crimson warning rings around targets and drops blazing magma/obsidian meteors.
-     */
     private void castMeteorStarfall(EnderDragon dragon, List<Player> targets) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
@@ -601,7 +681,6 @@ public final class AbilityEngine {
             }
         }
 
-        // Draw target rings for 1 second, then drop meteors
         new BukkitRunnable() {
             int step = 0;
 
@@ -658,10 +737,6 @@ public final class AbilityEngine {
         }.runTaskTimer(plugin, 0L, 4L);
     }
 
-    /**
-     * 8. Crimson Lightning Cage (Unlocked after heal roar):
-     * Surrounds players within 200 blocks with vertical lightning pillars and shock damage.
-     */
     private void castCrimsonLightningCage(EnderDragon dragon, List<Player> targets) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
@@ -690,10 +765,6 @@ public final class AbilityEngine {
         }
     }
 
-    /**
-     * 9. Abyssal Domain Pulse (Unlocked after heal roar):
-     * Unleashes expanding soul-flame & portal rings, inflicts Darkness + Wither, and slashes all players within 200 blocks.
-     */
     private void castAbyssalDomainPulse(EnderDragon dragon, List<Player> targets) {
         Location origin = dragon.getLocation();
         World world = origin.getWorld();
@@ -747,15 +818,21 @@ public final class AbilityEngine {
     public void clearDragon(UUID dragonId) {
         cooldowns.remove(dragonId);
         counterCooldowns.remove(dragonId);
+        wardenCooldowns.remove(dragonId);
+        levitationCooldowns.remove(dragonId);
         lastAbilityByDragon.remove(dragonId);
         gravityModeToggle.remove(dragonId);
+        activeApocalypseRain.remove(dragonId);
     }
 
     public void clearAll() {
         cooldowns.clear();
         counterCooldowns.clear();
+        wardenCooldowns.clear();
+        levitationCooldowns.clear();
         lastAbilityByDragon.clear();
         gravityModeToggle.clear();
+        activeApocalypseRain.clear();
 
         for (Map.Entry<Location, Material> entry : sculkedBlocks.entrySet()) {
             Location loc = entry.getKey();
