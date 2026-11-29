@@ -19,8 +19,7 @@ public final class BossManager {
     private final IslandSplitter islandSplitter;
     private final SphereArena sphereArena;
 
-    // Tracks dragons that have already performed their single low-HP full heal roar
-    private final Set<UUID> healedOnLowHp = new HashSet<>();
+    private final Set<UUID> unleashedDragons = new HashSet<>();
     private final Set<UUID> trackedDragons = new HashSet<>();
 
     public BossManager(DragonBossPlugin plugin, IslandSplitter islandSplitter, SphereArena sphereArena) {
@@ -33,14 +32,13 @@ public final class BossManager {
         UUID id = dragon.getUniqueId();
         if (trackedDragons.add(id)) {
             applyConfiguredMaxHealth(dragon);
-            sphereArena.ensureInitialized(dragon.getLocation());
         }
     }
 
     public void applyConfiguredMaxHealth(EnderDragon dragon) {
-        double configuredMax = plugin.getConfig().getDouble("boss.max-health", 400.0);
+        double configuredMax = plugin.getConfig().getDouble("boss.max-health", 1000.0);
         AttributeInstance attr = dragon.getAttribute(Attribute.MAX_HEALTH);
-        if (attr != null && attr.getBaseValue() != configuredMax) {
+        if (attr != null) {
             attr.setBaseValue(configuredMax);
             dragon.setHealth(configuredMax);
         }
@@ -48,17 +46,23 @@ public final class BossManager {
 
     public double getMaxHealth(EnderDragon dragon) {
         AttributeInstance attr = dragon.getAttribute(Attribute.MAX_HEALTH);
-        return attr != null ? attr.getValue() : 200.0;
+        return attr != null ? attr.getValue() : 1000.0;
+    }
+
+    public boolean isUnleashed(UUID dragonId) {
+        return unleashedDragons.contains(dragonId);
     }
 
     /**
-     * Checks if the dragon is at or below the low-HP threshold (default 10%) and hasn't healed yet.
-     * If triggered, heals to full HP and plays the roar sound up to 1,000 blocks away.
-     * Returns true if the heal roar fired.
+     * When the dragon drops to or below low HP for the first time:
+     * 1. Heals back to full HP
+     * 2. Unleashes ALL abilities
+     * 3. Spawns the unbreakable BLACK_CONCRETE sphere
+     * 4. Plays the roar audible up to 1,000 blocks away
      */
     public boolean tryLowHpHealRoar(EnderDragon dragon, double projectedHealth) {
         UUID id = dragon.getUniqueId();
-        if (healedOnLowHp.contains(id)) {
+        if (unleashedDragons.contains(id)) {
             return false;
         }
 
@@ -66,9 +70,16 @@ public final class BossManager {
         double ratio = plugin.getConfig().getDouble("boss.heal-threshold-ratio", DragonBossPlugin.HEAL_THRESHOLD_RATIO);
 
         if (projectedHealth <= maxHealth * ratio) {
-            healedOnLowHp.add(id);
+            unleashedDragons.add(id);
             dragon.setHealth(maxHealth);
-            playGlobalDragonRoar(dragon.getLocation());
+
+            Location origin = dragon.getLocation();
+            playGlobalDragonRoar(origin);
+
+            if (plugin.getConfig().getBoolean("arena.sphere-enabled", true)) {
+                int radius = plugin.getConfig().getInt("arena.sphere-radius", 42);
+                sphereArena.buildSolidConcreteSphere(origin, radius);
+            }
             return true;
         }
         return false;
@@ -79,28 +90,30 @@ public final class BossManager {
             return;
         }
 
-        origin.getWorld().spawnParticle(Particle.SONIC_BOOM, origin, 6, 2.0, 2.0, 2.0, 0.1);
-        origin.getWorld().spawnParticle(Particle.DRAGON_BREATH, origin, 120, 4.0, 3.0, 4.0, 0.08);
+        origin.getWorld().spawnParticle(Particle.SONIC_BOOM, origin, 10, 2.5, 2.5, 2.5, 0.1);
+        origin.getWorld().spawnParticle(Particle.DRAGON_BREATH, origin, 180, 5.0, 4.0, 5.0, 0.1);
+        origin.getWorld().spawnParticle(Particle.FLASH, origin, 4, 1.5, 1.5, 1.5, 0.0);
 
         for (Player player : origin.getWorld().getPlayers()) {
             if (!player.isOnline() || player.isDead()) {
                 continue;
             }
             if (player.getLocation().distanceSquared(origin) <= DragonBossPlugin.ROAR_RADIUS_SQ) {
-                player.playSound(origin, Sound.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.HOSTILE, 60.0f, 0.72f);
-                player.playSound(origin, Sound.ENTITY_WARDEN_SONIC_BOOM, SoundCategory.HOSTILE, 30.0f, 0.65f);
-                player.playSound(origin, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, SoundCategory.HOSTILE, 25.0f, 0.55f);
+                player.playSound(origin, Sound.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.HOSTILE, 65.0f, 0.68f);
+                player.playSound(origin, Sound.ENTITY_WARDEN_SONIC_BOOM, SoundCategory.HOSTILE, 35.0f, 0.60f);
+                player.playSound(origin, Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, SoundCategory.HOSTILE, 30.0f, 0.50f);
+                player.playSound(origin, Sound.ENTITY_WITHER_SPAWN, SoundCategory.HOSTILE, 25.0f, 0.65f);
             }
         }
     }
 
     public void removeDragon(UUID dragonId) {
         trackedDragons.remove(dragonId);
-        healedOnLowHp.remove(dragonId);
+        unleashedDragons.remove(dragonId);
     }
 
     public void clearAll() {
         trackedDragons.clear();
-        healedOnLowHp.clear();
+        unleashedDragons.clear();
     }
 }
