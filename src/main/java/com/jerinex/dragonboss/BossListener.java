@@ -50,7 +50,6 @@ public class BossListener implements Listener {
         event.blockList().removeIf(sphereArena::isSphereBlock);
     }
 
-    // Half damage for Weak Wardens (melee + sonic boom)
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onWeakWardenDamagePlayer(EntityDamageByEntityEvent event) {
         if (abilityEngine.isWeakWarden(event.getDamager().getUniqueId())) {
@@ -70,7 +69,7 @@ public class BossListener implements Listener {
             Location dLoc = dragon.getLocation();
             attacker.getWorld().playSound(dLoc, Sound.ENTITY_WARDEN_SONIC_BOOM, 5.0f, 0.5f);
             attacker.getWorld().spawnParticle(Particle.SONIC_BOOM, attacker.getLocation().add(0, 1, 0), 3);
-            attacker.sendTitle("§4§lANTI-MACE COUNTER", "§cMace smashes are punished by the Abyssal Dragon!", 5, 35, 10);
+            attacker.sendMessage("§4§l[ANTI-MACE] §cMace attacks on the Awakened Dragon trigger a sonic counter!");
             abilityEngine.applyFiveTapDamage(attacker);
         }
     }
@@ -97,9 +96,9 @@ public class BossListener implements Listener {
         }
 
         if (!bossManager.isPhase2() && !bossManager.isInRitual()) {
-            if (dragon.getHealth() - event.getFinalDamage() <= 2.0) {
+            if (dragon.getHealth() - event.getFinalDamage() <= 2.0 || event.getFinalDamage() >= dragon.getHealth()) {
                 event.setCancelled(true);
-                dragon.setHealth(10.0);
+                dragon.setHealth(1.0);
                 bossManager.triggerRitualAndRevive(dragon);
             }
         }
