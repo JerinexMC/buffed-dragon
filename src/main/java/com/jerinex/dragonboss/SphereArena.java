@@ -3,6 +3,8 @@ package com.jerinex.dragonboss;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -20,15 +22,11 @@ public final class SphereArena {
         this.plugin = plugin;
     }
 
-    public void ensureInitialized(Location dragonLocation) {
-        if (this.center == null && plugin.getConfig().getBoolean("arena.sphere-enabled", true)) {
-            int radius = Math.min(plugin.getConfig().getInt("arena.sphere-radius", 36), 180);
-            this.center = dragonLocation.clone();
-            build3DSphere(center, radius);
-        }
-    }
-
-    public void build3DSphere(Location origin, int radius) {
+    /**
+     * Builds a solid, sealed BLACK_CONCRETE spherical shell around the origin.
+     * Capped within 200 blocks of the dragon.
+     */
+    public void buildSolidConcreteSphere(Location origin, int radius) {
         World world = origin.getWorld();
         if (world == null) {
             return;
@@ -37,42 +35,54 @@ public final class SphereArena {
         clearArena();
         this.center = origin.clone();
 
-        int clampedRadius = Math.min(radius, 180);
+        int r = Math.min(Math.max(radius, 18), 160);
         int cx = origin.getBlockX();
         int cy = origin.getBlockY();
         int cz = origin.getBlockZ();
 
-        // Latitude rings from -75 deg to +75 deg so it forms a real 3D sphere wireframe
-        int latSteps = 10;
-        int lonSteps = 36;
+        double outerSq = (r + 0.5) * (r + 0.5);
+        double innerSq = (r - 1.35) * (r - 1.35);
 
-        for (int i = -latSteps; i <= latSteps; i++) {
-            double phi = (i / (double) latSteps) * (Math.PI * 0.42);
-            double ringY = Math.sin(phi) * clampedRadius;
-            double ringRadius = Math.cos(phi) * clampedRadius;
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    double distSq = (dx * dx) + (dy * dy) + (dz * dz);
+                    if (distSq > outerSq || distSq < innerSq) {
+                        continue;
+                    }
 
-            for (int j = 0; j < lonSteps; j++) {
-                double theta = (2.0 * Math.PI * j) / lonSteps;
-                int x = cx + (int) Math.round(Math.cos(theta) * ringRadius);
-                int y = cy + (int) Math.round(ringY);
-                int z = cz + (int) Math.round(Math.sin(theta) * ringRadius);
+                    int bx = cx + dx;
+                    int by = cy + dy;
+                    int bz = cz + dz;
 
-                Location loc = new Location(world, x, y, z);
-                if (loc.distanceSquared(origin) > DragonBossPlugin.ABILITY_RADIUS_SQ) {
-                    continue;
-                }
-                if (originalBlocks.containsKey(loc)) {
-                    continue;
-                }
+                    if (by < world.getMinHeight() + 2 || by >= world.getMaxHeight() - 2) {
+                        continue;
+                    }
 
-                Block block = world.getBlockAt(loc);
-                if (block.getType().isAir()) {
-                    originalBlocks.put(loc.clone(), block.getType());
-                    block.setType(Material.TINTED_GLASS, false);
-                    world.spawnParticle(Particle.PORTAL, loc.clone().add(0.5, 0.5, 0.5), 2, 0.1, 0.1, 0.1, 0.01);
+                    Location loc = new Location(world, bx, by, bz);
+                    if (loc.distanceSquared(origin) > DragonBossPlugin.ABILITY_RADIUS_SQ) {
+                        continue;
+                    }
+
+                    Block block = world.getBlockAt(loc);
+                    Material current = block.getType();
+                    if (current.isAir() || current == Material.END_STONE || current == Material.OBSIDIAN) {
+                        originalBlocks.put(loc, current);
+                        block.setType(Material.BLACK_CONCRETE, false);
+                    }
                 }
             }
         }
+
+        world.spawnParticle(Particle.PORTAL, origin, 200, r * 0.4, r * 0.4, r * 0.4, 0.3);
+        world.playSound(origin, Sound.BLOCK_BEACON_ACTIVATE, SoundCategory.HOSTILE, 30.0f, 0.55f);
+    }
+
+    public boolean isProtectedArenaBlock(Block block) {
+        if (block == null) {
+            return false;
+        }
+        return originalBlocks.containsKey(block.getLocation());
     }
 
     public Location getCenter() {
@@ -91,7 +101,7 @@ public final class SphereArena {
             Location loc = entry.getKey();
             if (loc.getWorld() != null) {
                 Block block = loc.getBlock();
-                if (block.getType() == Material.TINTED_GLASS) {
+                if (block.getType() == Material.BLACK_CONCRETE) {
                     block.setType(entry.getValue(), false);
                 }
             }
