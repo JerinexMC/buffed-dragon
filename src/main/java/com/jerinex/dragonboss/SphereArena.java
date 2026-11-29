@@ -4,15 +4,16 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 
 public final class SphereArena {
 
     private final DragonBossPlugin plugin;
-    private final Set<Location> barrierBlocks = new HashSet<>();
+    private final Map<Location, Material> originalBlocks = new HashMap<>();
     private Location center;
 
     public SphereArena(DragonBossPlugin plugin) {
@@ -20,34 +21,62 @@ public final class SphereArena {
     }
 
     public void ensureInitialized(Location dragonLocation) {
-        if (this.center == null && plugin.getConfig().getBoolean("arena.sphere-enabled", false)) {
+        if (this.center == null && plugin.getConfig().getBoolean("arena.sphere-enabled", true)) {
+            int radius = Math.min(plugin.getConfig().getInt("arena.sphere-radius", 36), 180);
             this.center = dragonLocation.clone();
-            buildWireframeRing(center, Math.min(plugin.getConfig().getInt("arena.sphere-radius", 65), 200));
+            build3DSphere(center, radius);
         }
     }
 
-    public void buildWireframeRing(Location origin, int radius) {
+    public void build3DSphere(Location origin, int radius) {
         World world = origin.getWorld();
         if (world == null) {
             return;
         }
 
-        int clampedRadius = Math.min(radius, 200);
-        int points = 72;
-        for (int i = 0; i < points; i++) {
-            double angle = (2.0 * Math.PI * i) / points;
-            int x = origin.getBlockX() + (int) Math.round(Math.cos(angle) * clampedRadius);
-            int z = origin.getBlockZ() + (int) Math.round(Math.sin(angle) * clampedRadius);
-            int y = origin.getBlockY();
+        clearArena();
+        this.center = origin.clone();
 
-            Location point = new Location(world, x, y, z);
-            if (point.distanceSquared(origin) <= DragonBossPlugin.ABILITY_RADIUS_SQ
-                    && point.getBlock().getType() == Material.AIR) {
-                point.getBlock().setType(Material.TINTED_GLASS, false);
-                barrierBlocks.add(point);
-                world.spawnParticle(Particle.PORTAL, point.clone().add(0.5, 0.5, 0.5), 3, 0.1, 0.1, 0.1, 0.01);
+        int clampedRadius = Math.min(radius, 180);
+        int cx = origin.getBlockX();
+        int cy = origin.getBlockY();
+        int cz = origin.getBlockZ();
+
+        // Latitude rings from -75 deg to +75 deg so it forms a real 3D sphere wireframe
+        int latSteps = 10;
+        int lonSteps = 36;
+
+        for (int i = -latSteps; i <= latSteps; i++) {
+            double phi = (i / (double) latSteps) * (Math.PI * 0.42);
+            double ringY = Math.sin(phi) * clampedRadius;
+            double ringRadius = Math.cos(phi) * clampedRadius;
+
+            for (int j = 0; j < lonSteps; j++) {
+                double theta = (2.0 * Math.PI * j) / lonSteps;
+                int x = cx + (int) Math.round(Math.cos(theta) * ringRadius);
+                int y = cy + (int) Math.round(ringY);
+                int z = cz + (int) Math.round(Math.sin(theta) * ringRadius);
+
+                Location loc = new Location(world, x, y, z);
+                if (loc.distanceSquared(origin) > DragonBossPlugin.ABILITY_RADIUS_SQ) {
+                    continue;
+                }
+                if (originalBlocks.containsKey(loc)) {
+                    continue;
+                }
+
+                Block block = world.getBlockAt(loc);
+                if (block.getType().isAir()) {
+                    originalBlocks.put(loc.clone(), block.getType());
+                    block.setType(Material.TINTED_GLASS, false);
+                    world.spawnParticle(Particle.PORTAL, loc.clone().add(0.5, 0.5, 0.5), 2, 0.1, 0.1, 0.1, 0.01);
+                }
             }
         }
+    }
+
+    public Location getCenter() {
+        return center != null ? center.clone() : null;
     }
 
     public boolean isOutsideArena(Player player) {
@@ -58,12 +87,16 @@ public final class SphereArena {
     }
 
     public void clearArena() {
-        for (Location loc : barrierBlocks) {
-            if (loc.getWorld() != null && loc.getBlock().getType() == Material.TINTED_GLASS) {
-                loc.getBlock().setType(Material.AIR, false);
+        for (Map.Entry<Location, Material> entry : originalBlocks.entrySet()) {
+            Location loc = entry.getKey();
+            if (loc.getWorld() != null) {
+                Block block = loc.getBlock();
+                if (block.getType() == Material.TINTED_GLASS) {
+                    block.setType(entry.getValue(), false);
+                }
             }
         }
-        barrierBlocks.clear();
+        originalBlocks.clear();
         center = null;
     }
 }
