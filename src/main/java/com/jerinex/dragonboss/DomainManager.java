@@ -21,7 +21,6 @@ import org.bukkit.util.Vector;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -278,6 +277,9 @@ public final class DomainManager implements CommandExecutor, TabCompleter {
     }
 
     private void startMatchMonitor() {
+        if (matchMonitorTask != null) {
+            matchMonitorTask.cancel();
+        }
         matchMonitorTask = new BukkitRunnable() {
             @Override
             public void run() {
@@ -286,17 +288,19 @@ public final class DomainManager implements CommandExecutor, TabCompleter {
                 }
 
                 long now = System.currentTimeMillis();
-                Iterator> it = activeMatches.entrySet().iterator();
+                List<Integer> roomIds = List.copyOf(activeMatches.keySet());
 
-                while (it.hasNext()) {
-                    Map.Entry<Integer, DomainMatch> entry = it.next();
-                    DomainMatch match = entry.getValue();
+                for (Integer roomId : roomIds) {
+                    DomainMatch match = activeMatches.get(roomId);
+                    if (match == null) {
+                        continue;
+                    }
 
                     Player p1 = Bukkit.getPlayer(match.player1);
                     Player p2 = Bukkit.getPlayer(match.player2);
 
                     if (p1 == null || !p1.isOnline() || p1.isDead()) {
-                        it.remove();
+                        activeMatches.remove(roomId);
                         playerToRoom.remove(match.player1);
                         if (p2 != null) {
                             playerToRoom.remove(match.player2);
@@ -306,7 +310,7 @@ public final class DomainManager implements CommandExecutor, TabCompleter {
                     }
 
                     if (p2 == null || !p2.isOnline() || p2.isDead()) {
-                        it.remove();
+                        activeMatches.remove(roomId);
                         playerToRoom.remove(match.player2);
                         playerToRoom.remove(match.player1);
                         p1.sendMessage(Component.text("❖ Your opponent disconnected or died. Domain cleared!", NamedTextColor.GREEN));
