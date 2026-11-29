@@ -126,10 +126,6 @@ public final class DomainManager implements CommandExecutor, TabCompleter {
         return List.of();
     }
 
-    /**
-     * Called when the Ender Dragon finally dies.
-     * Teleports all players in the End into Infinity Castle rooms (max 2 per room).
-     */
     public void startInfinityCastleFromEnd(World endWorld) {
         if (endWorld == null) {
             return;
@@ -174,14 +170,12 @@ public final class DomainManager implements CommandExecutor, TabCompleter {
             Player p2 = (playerIndex < endPlayers.size()) ? endPlayers.get(playerIndex++) : null;
 
             if (p2 == null) {
-                // Odd player out: teleport into the room with a solo survival notice
                 p1.teleport(roomCenter);
                 p1.playSound(roomCenter, Sound.ENTITY_WITHER_SPAWN, SoundCategory.MASTER, 1.0f, 0.7f);
                 p1.sendMessage(Component.text("You were pulled into Infinity Castle Room #" + roomId + " with no opponent.", NamedTextColor.GOLD));
                 continue;
             }
 
-            // Offset p1 and p2 slightly inside the room facing each other
             Vector forward = roomCenter.getDirection().setY(0);
             if (forward.lengthSquared() < 0.001) {
                 forward = new Vector(0, 0, 1);
@@ -321,7 +315,6 @@ public final class DomainManager implements CommandExecutor, TabCompleter {
 
                     long idleMs = now - match.lastCombatTimestamp;
                     if (idleMs >= STALL_THRESHOLD_MS) {
-                        // Escalating anti-stall damage when neither player has hit the other for 10+ seconds
                         long extraSeconds = (idleMs - STALL_THRESHOLD_MS) / 1000L;
                         double stallDamage = Math.min(6.0, 2.0 + (extraSeconds * 0.5));
 
