@@ -1,10 +1,17 @@
-name: DragonBoss
+name: BuffedDragon
 version: 1.0.0
 main: com.jerinex.dragonboss.DragonBossPlugin
 api-version: '1.21'
-authors: [Jerinex]
 commands:
-  dragonboss:
-    description: Admin controls for the Dragon Boss
-    usage: /dragonboss <reset|phase2|rain|sculk>
+  domain:
+    description: Manage Infinity Castle 1v1 domain rooms (1-30)
+    usage: /domain <set|tp|list|clear> [1-30]
+    aliases: [domains]
     permission: dragonboss.admin
+  ic:
+    description: Shortcut command for Infinity Castle 1v1 domain rooms (1-30)
+    usage: /ic <set|tp|list|clear> [1-30]
+    permission: dragonboss.admin
+permissions:
+  dragonboss.admin:
+    default: op
