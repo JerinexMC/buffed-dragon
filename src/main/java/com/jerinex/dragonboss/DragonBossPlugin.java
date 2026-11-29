@@ -1,85 +1,78 @@
 package com.jerinex.dragonboss;
 
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
 import org.bukkit.World;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandSender;
 import org.bukkit.entity.EnderDragon;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.jetbrains.annotations.NotNull;
 
-public class DragonBossPlugin extends JavaPlugin {
+public final class DragonBossPlugin extends JavaPlugin {
+
+    public static final double ROAR_RADIUS = 1000.0;
+    public static final double ROAR_RADIUS_SQ = ROAR_RADIUS * ROAR_RADIUS;
+
+    public static final double ABILITY_RADIUS = 200.0;
+    public static final double ABILITY_RADIUS_SQ = ABILITY_RADIUS * ABILITY_RADIUS;
+
+    public static final double HEAL_THRESHOLD_RATIO = 0.10; // 10% HP
 
     private BossManager bossManager;
-    private SphereArena sphereArena;
     private AbilityEngine abilityEngine;
+    private IslandSplitter islandSplitter;
+    private SphereArena sphereArena;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        this.sphereArena = new SphereArena(this);
-        this.abilityEngine = new AbilityEngine(this);
-        this.bossManager = new BossManager(this, sphereArena, abilityEngine);
 
-        Bukkit.getPluginManager().registerEvents(new BossListener(this, bossManager, abilityEngine, sphereArena), this);
-        bossManager.startMainLoop();
-        getLogger().info("DragonBoss 1.21.11 enabled!");
+        this.islandSplitter = new IslandSplitter(this);
+        this.sphereArena = new SphereArena(this);
+        this.bossManager = new BossManager(this, islandSplitter, sphereArena);
+        this.abilityEngine = new AbilityEngine(this, bossManager);
+
+        Bukkit.getPluginManager().registerEvents(new BossListener(this, bossManager, abilityEngine), this);
+
+        // Main boss & ability tick every 10 ticks (0.5s)
+        Bukkit.getScheduler().runTaskTimer(this, () -> {
+            for (World world : Bukkit.getWorlds()) {
+                for (EnderDragon dragon : world.getEntitiesByClass(EnderDragon.class)) {
+                    if (dragon.isValid() && !dragon.isDead()) {
+                        bossManager.ensureTracked(dragon);
+                        abilityEngine.tickDragon(dragon);
+                    }
+                }
+            }
+        }, 20L, 10L);
     }
 
     @Override
     public void onDisable() {
+        if (abilityEngine != null) {
+            abilityEngine.clearAll();
+        }
+        if (sphereArena != null) {
+            sphereArena.clearArena();
+        }
+        if (islandSplitter != null) {
+            islandSplitter.clearSplits();
+        }
         if (bossManager != null) {
-            bossManager.cleanup();
+            bossManager.clearAll();
         }
     }
 
-    @Override
-    public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
-        if (!sender.hasPermission("dragonboss.admin")) return true;
-        if (args.length == 0) {
-            sender.sendMessage("§cUsage: /dragonboss <reset|phase2|rain|sculk>");
-            return true;
-        }
-        switch (args[0].toLowerCase()) {
-            case "reset" -> {
-                bossManager.resetState();
-                sender.sendMessage("§aDragonBoss state reset to Phase 1.");
-            }
-            case "phase2" -> {
-                if (sender instanceof Player p && p.getWorld().getEnvironment() == World.Environment.THE_END) {
-                    EnderDragon dragon = p.getWorld().getEntitiesByClass(EnderDragon.class).stream().findFirst().orElse(null);
-                    if (dragon != null) {
-                        bossManager.triggerRitualAndRevive(dragon);
-                        sender.sendMessage("§5Triggered Phase 2 Ritual!");
-                    } else {
-                        sender.sendMessage("§cNo Ender Dragon found in The End.");
-                    }
-                }
-            }
-            case "rain" -> {
-                if (sender instanceof Player p && p.getWorld().getEnvironment() == World.Environment.THE_END) {
-                    EnderDragon dragon = p.getWorld().getEntitiesByClass(EnderDragon.class).stream().findFirst().orElse(null);
-                    if (dragon != null) {
-                        abilityEngine.startOneMinuteFireballRain(p.getWorld(), dragon);
-                        sender.sendMessage("§6Started 1-minute Dragon Ball & Fireball rain!");
-                    }
-                }
-            }
-            case "sculk" -> {
-                if (sender instanceof Player p && p.getWorld().getEnvironment() == World.Environment.THE_END) {
-                    EnderDragon dragon = p.getWorld().getEntitiesByClass(EnderDragon.class).stream().findFirst().orElse(null);
-                    Location center = dragon != null ? dragon.getLocation() : p.getLocation();
-                    abilityEngine.triggerSculkInvasionAndWardens(p.getWorld(), center);
-                    sender.sendMessage("§3Triggered Sculk Invasion & 3 Weak Wardens!");
-                }
-            }
-        }
-        return true;
+    public BossManager getBossManager() {
+        return bossManager;
     }
 
-    public BossManager getBossManager() { return bossManager; }
-    public AbilityEngine getAbilityEngine() { return abilityEngine; }
-    public SphereArena getSphereArena() { return sphereArena; }
+    public AbilityEngine getAbilityEngine() {
+        return abilityEngine;
+    }
+
+    public IslandSplitter getIslandSplitter() {
+        return islandSplitter;
+    }
+
+    public SphereArena getSphereArena() {
+        return sphereArena;
+    }
 }
