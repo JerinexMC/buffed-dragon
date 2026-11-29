@@ -38,7 +38,7 @@ public class DragonBossPlugin extends JavaPlugin {
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
         if (!sender.hasPermission("dragonboss.admin")) return true;
         if (args.length == 0) {
-            sender.sendMessage("§cUsage: /dragonboss <reset|phase2|rain>");
+            sender.sendMessage("§cUsage: /dragonboss <reset|phase2|rain|sculk>");
             return true;
         }
         switch (args[0].toLowerCase()) {
@@ -62,8 +62,14 @@ public class DragonBossPlugin extends JavaPlugin {
                     EnderDragon dragon = p.getWorld().getEntitiesByClass(EnderDragon.class).stream().findFirst().orElse(null);
                     if (dragon != null) {
                         abilityEngine.startOneMinuteFireballRain(p.getWorld(), dragon);
-                        sender.sendMessage("§6Started 1-minute continuous Dragon Ball & Fireball rain!");
+                        sender.sendMessage("§6Started 1-minute Dragon Ball & Fireball rain!");
                     }
+                }
+            }
+            case "sculk" -> {
+                if (sender instanceof Player p && p.getWorld().getEnvironment() == World.Environment.THE_END) {
+                    abilityEngine.triggerSculkInvasionAndWardens(p.getWorld());
+                    sender.sendMessage("§3Triggered Sculk Invasion & 3 Weak Wardens!");
                 }
             }
         }
