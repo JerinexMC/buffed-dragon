@@ -6,13 +6,13 @@ sounds:
   phase2-length-seconds: 210
 
 phase1:
-  half-hp-cooldown-min-seconds: 180
-  half-hp-cooldown-max-seconds: 300
+  half-hp-cooldown-min-seconds: 30
+  half-hp-cooldown-max-seconds: 50
   enderman-army-count: 50
 
 phase2:
-  max-health: 1000.0
+  max-health: 2000.0
   sphere-radius: 65
   hits-to-kill-player: 5
   sovereign-hits-required: 40
-  ability-interval-ticks: 90
+  ability-interval-ticks: 80
