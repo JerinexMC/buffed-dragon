@@ -1,15 +1,18 @@
 boss:
   max-health: 1000.0
   heal-threshold-ratio: 0.12
+  apocalypse-rain-threshold-ratio: 0.10
 
 abilities:
   early-cooldown-ms: 3400
   mid-cooldown-ms: 2600
-  unleashed-cooldown-ms: 1650
+  unleashed-cooldown-ms: 1750
   weak-warden-health: 55.0
-  weak-warden-damage: 6.0
+  weak-warden-damage: 7.0
+  weak-warden-cooldown-ms: 14000
+  levitation-cooldown-ms: 13000
 
 arena:
-  island-split-enabled: true
+  island-split-enabled: false
   sphere-enabled: true
-  sphere-radius: 100
+  sphere-radius: 42
