@@ -3,6 +3,7 @@ package com.jerinex.dragonboss;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.block.Block;
 import org.bukkit.boss.BarColor;
 import org.bukkit.entity.*;
 import org.bukkit.potion.PotionEffect;
@@ -22,6 +23,7 @@ public class AbilityEngine {
     private boolean domainActive = false;
     private boolean crystalOverdriveActive = false;
     private boolean rainActive = false;
+    private boolean eatingBlocks = false;
     private long lastShinraTime = 0L;
 
     public AbilityEngine(DragonBossPlugin plugin) {
@@ -34,6 +36,7 @@ public class AbilityEngine {
         domainActive = false;
         crystalOverdriveActive = false;
         rainActive = false;
+        eatingBlocks = false;
     }
 
     public boolean isDomainActive() { return domainActive; }
@@ -53,7 +56,7 @@ public class AbilityEngine {
             Enderman em = (Enderman) world.spawnEntity(safeLoc, EntityType.ENDERMAN);
             AttributeInstance scaleAttr = em.getAttribute(Attribute.SCALE);
             if (scaleAttr != null) {
-                scaleAttr.setBaseValue(2.0); // Exact 2x size of a normal Enderman
+                scaleAttr.setBaseValue(2.0); // 2x size of normal Enderman
             }
             AttributeInstance maxHpAttr = em.getAttribute(Attribute.MAX_HEALTH);
             if (maxHpAttr != null) {
@@ -98,19 +101,19 @@ public class AbilityEngine {
         List<Player> targets = getActivePlayers(world);
         if (targets.isEmpty()) return;
 
-        // Keep dragon-spawned endermen locked onto players
         aggroAllEndermen(world, targets);
 
-        int roll = random.nextInt(9);
+        int roll = random.nextInt(10);
         switch (roll) {
             case 0, 1 -> startOneMinuteFireballRain(world, dragon);
             case 2 -> castDragonBreathCarpet(world, dragon, targets);
             case 3 -> castAbyssalDomain(world, targets);
-            case 4 -> castSingularityPull(world, targets);
-            case 5 -> castFlashStep(world, dragon, targets);
-            case 6 -> castWingBladeSlashes(world, dragon);
-            case 7 -> castPersonalDomains(world, targets);
+            case 4 -> castPersonalDomains(world, targets);
+            case 5 -> castSingularityPull(world, targets);
+            case 6 -> castFlashStep(world, dragon, targets);
+            case 7 -> castWingBladeSlashes(world, dragon);
             case 8 -> castMeteorSlam(world, dragon, targets);
+            case 9 -> castScatteredBlockEat(world, dragon);
         }
     }
 
@@ -122,6 +125,79 @@ public class AbilityEngine {
                     .orElse(targets.get(0));
             em.setTarget(nearest);
         }
+    }
+
+    // Chibaku Tensei block-eating: sucks in ~200 scattered (non-square) blocks around the arena every 1-2 mins
+    public void castScatteredBlockEat(World world, EnderDragon dragon) {
+        if (eatingBlocks || dragon.isDead() || !dragon.isValid()) return;
+        eatingBlocks = true;
+
+        Location origin = dragon.getLocation().clone();
+        world.playSound(origin, Sound.BLOCK_BEACON_DEACTIVATE, 6.0f, 0.35f);
+        for (Player p : getActivePlayers(world)) {
+            p.sendTitle("§5§lCHIBAKU DEVOUR", "§dThe Dragon tears up 200 scattered blocks!", 8, 45, 12);
+        }
+
+        // Collect up to 200 scattered non-bedrock, non-sphere blocks using randomized spherical/polar offsets (never a grid/square)
+        List<Block> candidates = new ArrayList<>();
+        int attempts = 0;
+        while (candidates.size() < 200 && attempts < 1800) {
+            attempts++;
+            double theta = random.nextDouble() * Math.PI * 2.0;
+            double phi = Math.acos(2.0 * random.nextDouble() - 1.0);
+            double r = 6.0 + Math.pow(random.nextDouble(), 0.65) * 48.0;
+
+            int bx = (int) Math.round(r * Math.sin(phi) * Math.cos(theta));
+            int by = (int) Math.round(52.0 + (random.nextDouble() * 36.0));
+            int bz = (int) Math.round(r * Math.sin(phi) * Math.sin(theta));
+
+            Block b = world.getBlockAt(bx, by, bz);
+            Material type = b.getType();
+            if (type.isAir() || type == Material.BEDROCK || type == Material.OBSIDIAN || type == Material.BLACK_CONCRETE) {
+                continue;
+            }
+            if (!candidates.contains(b)) {
+                candidates.add(b);
+            }
+        }
+
+        // Remove blocks and launch animated chunks flying into the dragon over 2.5 seconds
+        new BukkitRunnable() {
+            int index = 0;
+
+            @Override
+            public void run() {
+                if (dragon.isDead() || !dragon.isValid() || index >= candidates.size()) {
+                    eatingBlocks = false;
+                    world.playSound(dragon.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 6.0f, 0.45f);
+                    world.spawnParticle(Particle.EXPLOSION_EMITTER, dragon.getLocation(), 3);
+                    cancel();
+                    return;
+                }
+
+                Location dragonLoc = dragon.getLocation();
+                int batch = Math.min(20, candidates.size() - index);
+                for (int i = 0; i < batch; i++) {
+                    Block b = candidates.get(index++);
+                    Material type = b.getType();
+                    if (type.isAir() || type == Material.BEDROCK || type == Material.BLACK_CONCRETE) continue;
+
+                    Location bCenter = b.getLocation().add(0.5, 0.5, 0.5);
+                    b.setType(Material.AIR, false);
+
+                    FallingBlock fb = world.spawnFallingBlock(bCenter, type.createBlockData());
+                    fb.setDropItem(false);
+                    fb.setHurtEntities(true);
+                    Vector pull = dragonLoc.toVector().subtract(bCenter.toVector()).normalize().multiply(1.65);
+                    pull.setY(Math.max(0.55, pull.getY()));
+                    fb.setVelocity(pull);
+
+                    world.spawnParticle(Particle.BLOCK, bCenter, 10, 0.3, 0.3, 0.3, 0.1, type.createBlockData());
+                }
+                world.playSound(dragonLoc, Sound.ENTITY_GENERIC_EAT, 3.0f, 0.5f);
+                world.playSound(dragonLoc, Sound.BLOCK_STONE_BREAK, 2.5f, 0.6f);
+            }
+        }.runTaskTimer(plugin, 0L, 2L);
     }
 
     // Continuous 1-MINUTE (1200 ticks = 60s) rain of Dragon Fireballs + regular Fireballs
@@ -149,7 +225,7 @@ public class AbilityEngine {
                 List<Player> players = getActivePlayers(world);
                 if (players.isEmpty()) return;
 
-                int count = 4 + random.nextInt(3); // 4-6 projectiles every 5 ticks
+                int count = 4 + random.nextInt(3);
                 for (int i = 0; i < count; i++) {
                     Player anchor = players.get(random.nextInt(players.size()));
                     double offsetX = random.nextInt(34) - 17;
@@ -170,8 +246,7 @@ public class AbilityEngine {
                     );
 
                     Vector dir = aimSpot.toVector().subtract(spawnLoc.toVector()).normalize();
-                    double speed = 1.45;
-                    Vector vel = dir.clone().multiply(speed);
+                    Vector vel = dir.clone().multiply(1.45);
 
                     if (i % 2 == 0) {
                         DragonFireball dBall = world.spawn(spawnLoc, DragonFireball.class, fb -> {
@@ -279,29 +354,37 @@ public class AbilityEngine {
         }
     }
 
-    public void checkFountainCrowding(World world, EnderDragon dragon) {
-        if (System.currentTimeMillis() - lastShinraTime < 15000L) return;
-        Location fountain = new Location(world, 0.5, 65.0, 0.5);
-        long nearby = getActivePlayers(world).stream()
-                .filter(p -> p.getLocation().distanceSquared(fountain) <= 14 * 14)
+    // Almighty Push: anything within 100 blocks gets pushed away; if within 20 blocks, blasted 100 blocks away
+    public void checkAlmightyPush(World world, EnderDragon dragon) {
+        if (System.currentTimeMillis() - lastShinraTime < 12000L) return;
+        Location center = dragon.getLocation();
+        long closeCount = getActivePlayers(world).stream()
+                .filter(p -> p.getLocation().distanceSquared(center) <= 20 * 20)
                 .count();
 
-        if (nearby >= 2 || (nearby == 1 && random.nextInt(6) == 0)) {
+        if (closeCount >= 1 && random.nextInt(3) == 0) {
             lastShinraTime = System.currentTimeMillis();
-            world.playSound(fountain, Sound.ENTITY_WARDEN_SONIC_BOOM, 6.0f, 0.45f);
-            world.playSound(fountain, Sound.ENTITY_GENERIC_EXPLODE, 5.0f, 0.5f);
-            world.spawnParticle(Particle.SONIC_BOOM, fountain.clone().add(0, 2, 0), 12, 4, 2, 4, 0.1);
-            world.spawnParticle(Particle.CLOUD, fountain.clone().add(0, 1, 0), 120, 6, 1, 6, 0.4);
+            world.playSound(center, Sound.ENTITY_WARDEN_SONIC_BOOM, 6.0f, 0.45f);
+            world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 5.0f, 0.5f);
+            world.spawnParticle(Particle.SONIC_BOOM, center, 16, 6, 3, 6, 0.1);
+            world.spawnParticle(Particle.CLOUD, center, 150, 10, 3, 10, 0.5);
 
-            for (Player p : getActivePlayers(world)) {
-                if (p.getLocation().distanceSquared(fountain) <= 22 * 22) {
-                    Vector push = p.getLocation().toVector().subtract(fountain.toVector()).setY(0);
+            for (Entity ent : world.getEntities()) {
+                if (ent.getUniqueId().equals(dragon.getUniqueId()) || isUltimateSovereign(ent.getUniqueId())) continue;
+                double distSq = ent.getLocation().distanceSquared(center);
+                if (distSq <= 100 * 100) {
+                    Vector push = ent.getLocation().toVector().subtract(center.toVector()).setY(0);
                     if (push.lengthSquared() < 0.01) push = new Vector(1, 0, 0);
                     push.normalize();
-                    Location dest = p.getLocation().clone().add(push.multiply(28)).add(0, 3, 0);
-                    p.teleport(dest);
-                    p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 60, 0));
-                    p.sendTitle("§f§lSHINRA TENSEI", "§7Almighty Push!", 2, 25, 8);
+
+                    double blastDist = distSq <= 20 * 20 ? 100.0 : 45.0;
+                    Location dest = ent.getLocation().clone().add(push.multiply(blastDist)).add(0, 3, 0);
+                    ent.teleport(dest);
+
+                    if (ent instanceof Player p && p.getGameMode() != GameMode.SPECTATOR) {
+                        p.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 120, 0));
+                        p.sendTitle("§f§lALMIGHTY PUSH", "§7Blasted 100 blocks away!", 2, 30, 10);
+                    }
                 }
             }
         }
@@ -390,7 +473,6 @@ public class AbilityEngine {
         }.runTaskTimer(plugin, 0L, 2L);
     }
 
-    // Real falling meteors with heavy flame/smoke trails + impact sonic boom & lightning
     private void castMeteorSlam(World world, EnderDragon dragon, List<Player> targets) {
         for (Player p : targets) {
             p.sendTitle("§6§lMETEOR IMPACT", "§cBlazing meteors are dropping from the sky!", 5, 40, 10);
@@ -410,7 +492,6 @@ public class AbilityEngine {
                         random.nextInt(16) - 8
                 );
 
-                // Telegraph ring on ground where meteor is heading
                 world.spawnParticle(Particle.FLAME, impactTarget.clone().add(0, 0.5, 0), 35, 2.2, 0.2, 2.2, 0.05);
                 world.spawnParticle(Particle.SMOKE, impactTarget.clone().add(0, 0.5, 0), 25, 2.2, 0.2, 2.2, 0.04);
 
