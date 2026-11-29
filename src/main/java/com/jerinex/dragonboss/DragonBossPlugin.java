@@ -38,11 +38,7 @@ public final class DragonBossPlugin extends JavaPlugin {
                 this
         );
 
-        PluginCommand domainCmd = getCommand("domain");
-        if (domainCmd != null) {
-            domainCmd.setExecutor(domainManager);
-            domainCmd.setTabCompleter(domainManager);
-        }
+        registerDomainCommands();
 
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (World world : Bukkit.getWorlds()) {
@@ -54,6 +50,20 @@ public final class DragonBossPlugin extends JavaPlugin {
                 }
             }
         }, 20L, 5L);
+    }
+
+    private void registerDomainCommands() {
+        PluginCommand domainCmd = getCommand("domain");
+        if (domainCmd != null) {
+            domainCmd.setExecutor(domainManager);
+            domainCmd.setTabCompleter(domainManager);
+        }
+
+        PluginCommand icCmd = getCommand("ic");
+        if (icCmd != null) {
+            icCmd.setExecutor(domainManager);
+            icCmd.setTabCompleter(domainManager);
+        }
     }
 
     @Override
