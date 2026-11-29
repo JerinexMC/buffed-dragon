@@ -28,10 +28,13 @@ public class BossManager {
     private boolean isPhase2 = false;
     private boolean inRitual = false;
     private boolean spawnedFiftyEndermen = false;
+    private boolean sculkInvasionTriggered = false;
+    private long phase2StartTime = 0L;
     private long nextHalfHpAbilityTime = 0L;
     private long nextMusicLoopTime = 0L;
     private long nextBlockEatTime = 0L;
     private int abilityTickCounter = 0;
+    private int sculkDamageTickCounter = 0;
     private double orbitAngle = 0.0;
     private UUID finalDragonId;
 
@@ -70,7 +73,9 @@ public class BossManager {
                 }
 
                 if (inRitual || dragon == null) return;
-                finalDragonId = dragon.getUniqueId();
+                if (isPhase2) {
+                    finalDragonId = dragon.getUniqueId();
+                }
 
                 handleMusicLoop(endWorld);
 
@@ -104,7 +109,20 @@ public class BossManager {
                         bossBar.setColor(BarColor.RED);
                     }
 
-                    // Every 1-2 minutes (60-120s), dragon sucks in ~200 scattered blocks (non-square)
+                    // 1 minute (60s) after Phase 2 spawns: Sculkify the entire End island & emerge 3 Weak Wardens
+                    if (!sculkInvasionTriggered && System.currentTimeMillis() - phase2StartTime >= 60000L) {
+                        sculkInvasionTriggered = true;
+                        abilityEngine.triggerSculkInvasionAndWardens(endWorld);
+                    }
+
+                    // Every 1 second (20 ticks), check players touching corrupted Sculk blocks (Wither 3s + 1.5 hearts/sec)
+                    sculkDamageTickCounter += 10;
+                    if (sculkDamageTickCounter >= 20) {
+                        sculkDamageTickCounter = 0;
+                        abilityEngine.applySculkGroundHazard(endWorld);
+                    }
+
+                    // Every 1-2 minutes (60-120s), dragon sucks in ~200 scattered blocks
                     if (System.currentTimeMillis() >= nextBlockEatTime) {
                         nextBlockEatTime = System.currentTimeMillis() + ((60 + random.nextInt(61)) * 1000L);
                         abilityEngine.castScatteredBlockEat(endWorld, dragon);
@@ -135,6 +153,9 @@ public class BossManager {
                     return d;
                 }
             }
+            EnderDragon replacement = dragons.get(0);
+            finalDragonId = replacement.getUniqueId();
+            return replacement;
         }
         return dragons.get(0);
     }
@@ -260,7 +281,7 @@ public class BossManager {
                             Math.sin(angle) * radius
                     );
                     world.spawnParticle(Particle.SOUL_FIRE_FLAME, pLoc, 6, 0.2, 0.2, 0.2, 0.05);
-                    world.spawnParticle(Particle.DRAGON_BREATH, pLoc, 8, 0.3, 0.3, 0.3, 0.08);
+                    world.spawnParticle(Particle.DRAGON_BREATH, pLoc, 8, 0.3, 0.3, 0.3, 0.08, 1.0f);
                     world.spawnParticle(Particle.PORTAL, pLoc, 15, 0.5, 0.5, 0.5, 0.2);
                 }
 
@@ -321,6 +342,8 @@ public class BossManager {
         awakened.setHealth(p2Hp);
         awakened.setAI(true);
         awakened.setAware(true);
+        awakened.setPersistent(true);
+        awakened.setRemoveWhenFarAway(false);
         awakened.setPhase(EnderDragon.Phase.STRAFING);
         awakened.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 999999, 3, true, false));
         awakened.setCustomName("§4§lABYSSAL WORLD-ENDER DRAGON");
@@ -328,6 +351,8 @@ public class BossManager {
 
         isPhase2 = true;
         inRitual = false;
+        sculkInvasionTriggered = false;
+        phase2StartTime = System.currentTimeMillis();
         finalDragonId = awakened.getUniqueId();
         nextMusicLoopTime = 0L;
         nextBlockEatTime = System.currentTimeMillis() + 65000L;
@@ -350,10 +375,13 @@ public class BossManager {
         isPhase2 = false;
         inRitual = false;
         spawnedFiftyEndermen = false;
+        sculkInvasionTriggered = false;
+        phase2StartTime = 0L;
         nextHalfHpAbilityTime = 0L;
         nextMusicLoopTime = 0L;
         nextBlockEatTime = 0L;
         abilityTickCounter = 0;
+        sculkDamageTickCounter = 0;
         finalDragonId = null;
         abilityEngine.reset();
     }
