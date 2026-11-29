@@ -2,6 +2,7 @@ package com.jerinex.dragonboss;
 
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.boss.BarColor;
 import org.bukkit.entity.*;
 import org.bukkit.potion.PotionEffect;
@@ -41,21 +42,32 @@ public class AbilityEngine {
 
     public void spawnUltimateSovereigns(World world) {
         int hitsReq = plugin.getConfig().getInt("phase2.sovereign-hits-required", 40);
+        List<Player> players = getActivePlayers(world);
+
         for (int i = 0; i < 4; i++) {
             double angle = i * (Math.PI / 2.0) + 0.4;
-            Location loc = new Location(world, Math.cos(angle) * 26, 72, Math.sin(angle) * 26);
+            Location loc = new Location(world, Math.cos(angle) * 24, 72, Math.sin(angle) * 24);
             Location safeLoc = world.getHighestBlockAt(loc).getLocation().add(0.5, 1.5, 0.5);
             if (safeLoc.getY() < 40) safeLoc.setY(68);
 
             Enderman em = (Enderman) world.spawnEntity(safeLoc, EntityType.ENDERMAN);
-            if (em.getAttribute(Attribute.SCALE) != null) {
-                em.getAttribute(Attribute.SCALE).setBaseValue(1.55);
+            AttributeInstance scaleAttr = em.getAttribute(Attribute.SCALE);
+            if (scaleAttr != null) {
+                scaleAttr.setBaseValue(2.0); // Exact 2x size of a normal Enderman
             }
-            em.getAttribute(Attribute.MAX_HEALTH).setBaseValue(1024.0);
+            AttributeInstance maxHpAttr = em.getAttribute(Attribute.MAX_HEALTH);
+            if (maxHpAttr != null) {
+                maxHpAttr.setBaseValue(1024.0);
+            }
             em.setHealth(1024.0);
             em.setRemoveWhenFarAway(false);
+            em.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 999999, 1, true, false));
             em.setCustomName("§5§lVOID SOVEREIGN §8[§c" + hitsReq + " Hits§8]");
             em.setCustomNameVisible(true);
+
+            if (!players.isEmpty()) {
+                em.setTarget(players.get(i % players.size()));
+            }
             sovereignHitsRemaining.put(em.getUniqueId(), hitsReq);
         }
     }
@@ -66,14 +78,15 @@ public class AbilityEngine {
 
         int left = sovereignHitsRemaining.get(id) - 1;
         em.setHealth(1024.0);
-        em.getWorld().playSound(em.getLocation(), Sound.BLOCK_ANVIL_LAND, 1.2f, 1.6f);
-        em.getWorld().spawnParticle(Particle.CRIT, em.getLocation().add(0, 1.5, 0), 15, 0.4, 0.6, 0.4, 0.1);
+        em.setTarget(attacker);
+        em.getWorld().playSound(em.getLocation(), Sound.BLOCK_ANVIL_LAND, 1.4f, 1.5f);
+        em.getWorld().spawnParticle(Particle.CRIT, em.getLocation().add(0, 2.5, 0), 18, 0.5, 0.8, 0.5, 0.12);
 
         if (left <= 0) {
             sovereignHitsRemaining.remove(id);
             em.getWorld().playSound(em.getLocation(), Sound.ENTITY_WITHER_DEATH, 2.5f, 0.8f);
-            em.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, em.getLocation().add(0, 1, 0), 2);
-            attacker.sendMessage("§5§l[!] §dYou shattered a VOID SOVEREIGN!");
+            em.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, em.getLocation().add(0, 1.5, 0), 3);
+            attacker.sendMessage("§5§l[!] §dYou shattered a 2x VOID SOVEREIGN!");
             em.remove();
         } else {
             sovereignHitsRemaining.put(id, left);
@@ -85,26 +98,39 @@ public class AbilityEngine {
         List<Player> targets = getActivePlayers(world);
         if (targets.isEmpty()) return;
 
+        // Keep dragon-spawned endermen locked onto players
+        aggroAllEndermen(world, targets);
+
         int roll = random.nextInt(9);
         switch (roll) {
             case 0, 1 -> startOneMinuteFireballRain(world, dragon);
             case 2 -> castDragonBreathCarpet(world, dragon, targets);
-            case 3 -> castAbyssalDomain(world, dragon, targets);
-            case 4 -> castSingularityPull(world, dragon, targets);
+            case 3 -> castAbyssalDomain(world, targets);
+            case 4 -> castSingularityPull(world, targets);
             case 5 -> castFlashStep(world, dragon, targets);
             case 6 -> castWingBladeSlashes(world, dragon);
             case 7 -> castPersonalDomains(world, targets);
-            case 8 -> castVoidLightningAndMeteorSlam(world, dragon, targets);
+            case 8 -> castMeteorSlam(world, dragon, targets);
         }
     }
 
-    // Continuous 1-MINUTE (1200 ticks) rain of Dragon Fireballs + regular Fireballs ("dragon balls & fireballs")
+    public void aggroAllEndermen(World world, List<Player> targets) {
+        if (targets.isEmpty()) return;
+        for (Enderman em : world.getEntitiesByClass(Enderman.class)) {
+            Player nearest = targets.stream()
+                    .min(Comparator.comparingDouble(p -> p.getLocation().distanceSquared(em.getLocation())))
+                    .orElse(targets.get(0));
+            em.setTarget(nearest);
+        }
+    }
+
+    // Continuous 1-MINUTE (1200 ticks = 60s) rain of Dragon Fireballs + regular Fireballs
     public void startOneMinuteFireballRain(World world, EnderDragon dragon) {
         if (rainActive) return;
         rainActive = true;
 
         for (Player p : getActivePlayers(world)) {
-            p.sendTitle("§6§lCATACLYSM RAIN", "§cDragon Fireballs & Fireballs rain for 60 seconds!", 10, 50, 15);
+            p.sendTitle("§6§lDRAGON BALL & FIREBALL RAIN", "§c60 seconds of relentless aerial bombardment!", 10, 50, 15);
             p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 4.0f, 0.5f);
         }
 
@@ -113,7 +139,7 @@ public class AbilityEngine {
 
             @Override
             public void run() {
-                ticksElapsed += 6;
+                ticksElapsed += 5;
                 if (ticksElapsed >= 1200 || dragon.isDead() || !dragon.isValid()) {
                     rainActive = false;
                     cancel();
@@ -123,41 +149,55 @@ public class AbilityEngine {
                 List<Player> players = getActivePlayers(world);
                 if (players.isEmpty()) return;
 
-                // Spawn 3-5 projectiles every 6 ticks across the arena and aimed near players
-                int count = 3 + random.nextInt(3);
+                int count = 4 + random.nextInt(3); // 4-6 projectiles every 5 ticks
                 for (int i = 0; i < count; i++) {
                     Player anchor = players.get(random.nextInt(players.size()));
-                    double spreadX = random.nextInt(36) - 18;
-                    double spreadZ = random.nextInt(36) - 18;
+                    double offsetX = random.nextInt(34) - 17;
+                    double offsetZ = random.nextInt(34) - 17;
+                    double spawnY = Math.min(132.0, Math.max(82.0, anchor.getLocation().getY() + 26.0 + random.nextInt(8)));
+
                     Location spawnLoc = new Location(
                             world,
-                            anchor.getLocation().getX() + spreadX,
-                            Math.min(135, Math.max(78, anchor.getLocation().getY() + 26)),
-                            anchor.getLocation().getZ() + spreadZ
+                            anchor.getLocation().getX() + offsetX,
+                            spawnY,
+                            anchor.getLocation().getZ() + offsetZ
                     );
 
-                    Vector dir = anchor.getLocation().add(random.nextInt(8) - 4, 0, random.nextInt(8) - 4)
-                            .toVector().subtract(spawnLoc.toVector()).normalize().multiply(1.35);
+                    Location aimSpot = anchor.getLocation().clone().add(
+                            random.nextInt(10) - 5,
+                            0.5,
+                            random.nextInt(10) - 5
+                    );
 
-                    if (random.nextBoolean()) {
-                        DragonFireball dBall = (DragonFireball) world.spawnEntity(spawnLoc, EntityType.DRAGON_FIREBALL);
-                        dBall.setShooter(dragon);
-                        dBall.setDirection(dir);
-                        dBall.setVelocity(dir);
+                    Vector dir = aimSpot.toVector().subtract(spawnLoc.toVector()).normalize();
+                    double speed = 1.45;
+                    Vector vel = dir.clone().multiply(speed);
+
+                    if (i % 2 == 0) {
+                        DragonFireball dBall = world.spawn(spawnLoc, DragonFireball.class, fb -> {
+                            fb.setShooter(dragon);
+                            fb.setDirection(dir);
+                            fb.setVelocity(vel);
+                        });
+                        world.spawnParticle(Particle.DRAGON_BREATH, dBall.getLocation(), 6, 0.2, 0.2, 0.2, 0.02);
                     } else {
-                        Fireball fBall = (Fireball) world.spawnEntity(spawnLoc, EntityType.FIREBALL);
-                        fBall.setShooter(dragon);
-                        fBall.setDirection(dir);
-                        fBall.setVelocity(dir);
-                        fBall.setYield(3.0f);
+                        Fireball fBall = world.spawn(spawnLoc, Fireball.class, fb -> {
+                            fb.setShooter(dragon);
+                            fb.setDirection(dir);
+                            fb.setVelocity(vel);
+                            fb.setYield(3.0f);
+                            fb.setIsIncendiary(true);
+                        });
+                        world.spawnParticle(Particle.FLAME, fBall.getLocation(), 8, 0.25, 0.25, 0.25, 0.03);
                     }
                 }
 
-                if (ticksElapsed % 24 == 0) {
+                if (ticksElapsed % 20 == 0) {
                     world.playSound(dragon.getLocation(), Sound.ENTITY_ENDER_DRAGON_SHOOT, 4.0f, 0.65f);
+                    world.playSound(dragon.getLocation(), Sound.ENTITY_BLAZE_SHOOT, 3.5f, 0.55f);
                 }
             }
-        }.runTaskTimer(plugin, 0L, 6L);
+        }.runTaskTimer(plugin, 0L, 5L);
     }
 
     private void castDragonBreathCarpet(World world, EnderDragon dragon, List<Player> targets) {
@@ -177,7 +217,7 @@ public class AbilityEngine {
         }
     }
 
-    private void castAbyssalDomain(World world, EnderDragon dragon, List<Player> targets) {
+    private void castAbyssalDomain(World world, List<Player> targets) {
         if (domainActive) return;
         domainActive = true;
 
@@ -192,9 +232,8 @@ public class AbilityEngine {
             p.sendTitle("§5§lDOMAIN EXPANSION", "§8Abyssal Horizon", 5, 45, 10);
         }
 
+        aggroAllEndermen(world, targets);
         for (Enderman em : world.getEntitiesByClass(Enderman.class)) {
-            Player nearest = targets.get(random.nextInt(targets.size()));
-            em.setTarget(nearest);
             em.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 300, 2));
         }
 
@@ -226,6 +265,7 @@ public class AbilityEngine {
 
             Enderman shade = (Enderman) world.spawnEntity(center.clone().add(2, 0.5, 2), EntityType.ENDERMAN);
             shade.setCustomName("§8Domain Phantom");
+            shade.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 200, 1));
             shade.setTarget(p);
 
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
@@ -267,7 +307,7 @@ public class AbilityEngine {
         }
     }
 
-    private void castSingularityPull(World world, EnderDragon dragon, List<Player> targets) {
+    private void castSingularityPull(World world, List<Player> targets) {
         Location core = new Location(world, 0.5, 98.0, 0.5);
         world.playSound(core, Sound.BLOCK_BEACON_DEACTIVATE, 6.0f, 0.4f);
 
@@ -350,18 +390,69 @@ public class AbilityEngine {
         }.runTaskTimer(plugin, 0L, 2L);
     }
 
-    private void castVoidLightningAndMeteorSlam(World world, EnderDragon dragon, List<Player> targets) {
-        world.playSound(dragon.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 6.0f, 0.45f);
+    // Real falling meteors with heavy flame/smoke trails + impact sonic boom & lightning
+    private void castMeteorSlam(World world, EnderDragon dragon, List<Player> targets) {
         for (Player p : targets) {
-            for (int i = 0; i < 4; i++) {
-                Location strike = p.getLocation().clone().add(random.nextInt(12) - 6, 0, random.nextInt(12) - 6);
-                world.strikeLightningEffect(strike);
-                if (p.getLocation().distanceSquared(strike) <= 3.5 * 3.5) {
-                    applyFiveTapDamage(p);
-                }
+            p.sendTitle("§6§lMETEOR IMPACT", "§cBlazing meteors are dropping from the sky!", 5, 40, 10);
+            p.playSound(p.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 5.0f, 0.5f);
+
+            for (int m = 0; m < 4; m++) {
+                Location impactTarget = p.getLocation().clone().add(
+                        random.nextInt(14) - 7,
+                        0,
+                        random.nextInt(14) - 7
+                );
+                impactTarget = world.getHighestBlockAt(impactTarget).getLocation().add(0.5, 0.5, 0.5);
+
+                Location skyOrigin = impactTarget.clone().add(
+                        random.nextInt(16) - 8,
+                        32.0 + (m * 5.0),
+                        random.nextInt(16) - 8
+                );
+
+                // Telegraph ring on ground where meteor is heading
+                world.spawnParticle(Particle.FLAME, impactTarget.clone().add(0, 0.5, 0), 35, 2.2, 0.2, 2.2, 0.05);
+                world.spawnParticle(Particle.SMOKE, impactTarget.clone().add(0, 0.5, 0), 25, 2.2, 0.2, 2.2, 0.04);
+
+                Vector dir = impactTarget.toVector().subtract(skyOrigin.toVector()).normalize();
+                Vector vel = dir.clone().multiply(1.7);
+
+                Fireball meteor = world.spawn(skyOrigin, Fireball.class, fb -> {
+                    fb.setShooter(dragon);
+                    fb.setDirection(dir);
+                    fb.setVelocity(vel);
+                    fb.setYield(4.0f);
+                    fb.setIsIncendiary(true);
+                });
+
+                final Location finalImpact = impactTarget;
+                new BukkitRunnable() {
+                    int life = 0;
+
+                    @Override
+                    public void run() {
+                        life += 2;
+                        if (meteor.isDead() || !meteor.isValid() || life >= 60) {
+                            world.spawnParticle(Particle.EXPLOSION_EMITTER, finalImpact, 2);
+                            world.spawnParticle(Particle.FLAME, finalImpact, 45, 3.0, 1.5, 3.0, 0.12);
+                            world.spawnParticle(Particle.SONIC_BOOM, finalImpact.clone().add(0, 1, 0), 2);
+                            world.strikeLightningEffect(finalImpact);
+                            world.playSound(finalImpact, Sound.ENTITY_GENERIC_EXPLODE, 4.0f, 0.55f);
+                            world.playSound(finalImpact, Sound.ENTITY_WARDEN_SONIC_BOOM, 3.5f, 0.5f);
+
+                            for (Player victim : getActivePlayers(world)) {
+                                if (victim.getLocation().distanceSquared(finalImpact) <= 4.5 * 4.5) {
+                                    applyFiveTapDamage(victim);
+                                }
+                            }
+                            cancel();
+                            return;
+                        }
+                        world.spawnParticle(Particle.FLAME, meteor.getLocation(), 14, 0.4, 0.4, 0.4, 0.04);
+                        world.spawnParticle(Particle.LARGE_SMOKE, meteor.getLocation(), 10, 0.4, 0.4, 0.4, 0.03);
+                    }
+                }.runTaskTimer(plugin, 0L, 2L);
             }
-            world.spawnParticle(Particle.SONIC_BOOM, p.getLocation().add(0, 1, 0), 2);
-            p.playSound(p.getLocation(), Sound.ENTITY_WARDEN_SONIC_BOOM, 4.0f, 0.55f);
         }
     }
 
@@ -407,9 +498,8 @@ public class AbilityEngine {
 
     public void applyFiveTapDamage(Player player) {
         int hitsToKill = plugin.getConfig().getInt("phase2.hits-to-kill-player", 5);
-        double maxHp = player.getAttribute(Attribute.MAX_HEALTH) != null
-                ? player.getAttribute(Attribute.MAX_HEALTH).getValue()
-                : 20.0;
+        AttributeInstance maxHpAttr = player.getAttribute(Attribute.MAX_HEALTH);
+        double maxHp = maxHpAttr != null ? maxHpAttr.getValue() : 20.0;
         double exactDamage = (maxHp / hitsToKill) + 0.25;
         double newHp = player.getHealth() - exactDamage;
 
